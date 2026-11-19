@@ -91,6 +91,13 @@
   .empty{color:var(--dim);text-align:center;padding:26px 0;font-size:12px}
   pre.stream{margin:0;padding:0;font:12.5px/1.55 Consolas,"Cascadia Mono",monospace;
     white-space:pre-wrap;word-break:break-all;color:var(--fg)}
+  .term-wrap{position:relative;height:100%;padding:6px 8px;box-sizing:border-box;overflow:hidden}
+  pre.term{margin:0;padding:0;font:12.5px/1.55 Consolas,"Cascadia Mono",monospace;
+    color:var(--fg);white-space:pre;overflow:hidden;letter-spacing:0}
+  .term-cursor{position:absolute;width:1ch;height:1.1em;background:var(--accent);
+    opacity:.45;border-radius:1px;pointer-events:none}
+  body.view-term #mode{opacity:.35;pointer-events:none}
+  body.view-term #filter{opacity:.35;pointer-events:none}
   pre.stream .ts{color:var(--dim)}
   pre.stream .seg.hist{opacity:.55}
 
@@ -150,6 +157,7 @@
         <option value="detail">详细（分块）</option>
         <option value="ts">简洁（时间戳）</option>
         <option value="plain">纯文本</option>
+        <option value="term">终端（全屏程序）</option>
       </select>
       <div class="seg" id="mode">
         <button data-m="ascii">ASCII</button>
@@ -259,9 +267,26 @@
   function nowStr(){ var d=new Date();
     return pad(d.getHours(),2)+':'+pad(d.getMinutes(),2)+':'+pad(d.getSeconds(),2)+'.'+pad(d.getMilliseconds(),3); }
   function toHex(bytes){ var o=[]; for(var i=0;i<bytes.length;i++){ var h=bytes[i].toString(16).toUpperCase(); o.push(h.length<2?'0'+h:h);} return o.join(' '); }
-  function toAscii(bytes){ var s=''; for(var i=0;i<bytes.length;i++){ var b=bytes[i];
-      if(b===13) continue; if(b===10){s+='\n';continue;} if(b===9){s+='\t';continue;}
-      if(b>=32&&b<127) s+=String.fromCharCode(b); else s+='.'; } return s; }
+  function stripAnsi(s){
+    return s.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+            .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
+            .replace(/\x1b[@-_]/g, '')
+            .replace(/\x1b/g, '');
+  }
+  function toAscii(bytes){
+    var raw = '';
+    for (var i=0;i<bytes.length;i++) raw += String.fromCharCode(bytes[i]);
+    raw = stripAnsi(raw);
+    var s = '';
+    for (var j=0;j<raw.length;j++){
+      var c = raw.charCodeAt(j);
+      if (c === 13) continue;
+      if (c === 10) { s += '\n'; continue; }
+      if (c === 9)  { s += '\t'; continue; }
+      if (c >= 32 && c < 127) s += raw.charAt(j); else s += '.';
+    }
+    return s;
+  }
   function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
   var qsView = null;
@@ -295,6 +320,11 @@
 
   function rebuild(){
     logEl.innerHTML = '';
+    if (viewMode === 'term'){
+      termDom();
+      replayTerm();
+      return;
+    }
     if (!chunks.length){
       var d = document.createElement('div');
       d.className = 'empty'; d.textContent = '等待串口数据 …';
@@ -322,6 +352,218 @@
     rebuild();
   }
 
+  // ------------------------------------------------------------ terminal emulator (VT100 subset)
+  function Term(cols, rows){
+    this.cols = cols; this.rows = rows;
+    this.reset();
+  }
+  Term.prototype.reset = function(){
+    this.grid = [];
+    for (var i=0;i<this.rows;i++){
+      var row = new Array(this.cols);
+      for (var j=0;j<this.cols;j++) row[j] = ' ';
+      this.grid.push(row);
+    }
+    this.x = 0; this.y = 0;
+    this.state = 0; this.buf = '';
+    this.sx = 0; this.sy = 0;
+  };
+  Term.prototype.scrollUp = function(){
+    this.grid.shift();
+    var row = new Array(this.cols);
+    for (var j=0;j<this.cols;j++) row[j] = ' ';
+    this.grid.push(row);
+  };
+  Term.prototype.nl = function(){
+    this.y++;
+    if (this.y >= this.rows){ this.scrollUp(); this.y = this.rows - 1; }
+  };
+  Term.prototype.put = function(ch){
+    if (this.x >= this.cols){ this.x = 0; this.nl(); }
+    this.grid[this.y][this.x] = ch;
+    this.x++;
+  };
+  Term.prototype.eraseLine = function(mode){
+    var y = this.y, x;
+    if (mode === 0) for (x=this.x;x<this.cols;x++) this.grid[y][x]=' ';
+    else if (mode === 1) for (x=0;x<=this.x && x<this.cols;x++) this.grid[y][x]=' ';
+    else for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+  };
+  Term.prototype.eraseDisplay = function(mode){
+    var x, y;
+    if (mode === 0){
+      this.eraseLine(0);
+      for (y=this.y+1;y<this.rows;y++) for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+    } else if (mode === 1){
+      for (y=0;y<this.y;y++) for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+      this.eraseLine(1);
+    } else {
+      for (y=0;y<this.rows;y++) for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+    }
+  };
+  Term.prototype.csi = function(p, final){
+    var n, i, row;
+    switch (final){
+      case 'H': case 'f':
+        this.y = Math.max(0, Math.min(this.rows-1, (p[0]||1)-1));
+        this.x = Math.max(0, Math.min(this.cols-1, (p[1]||1)-1));
+        break;
+      case 'A': this.y = Math.max(0, this.y-(p[0]||1)); break;
+      case 'B': this.y = Math.min(this.rows-1, this.y+(p[0]||1)); break;
+      case 'C': this.x = Math.min(this.cols-1, this.x+(p[0]||1)); break;
+      case 'D': this.x = Math.max(0, this.x-(p[0]||1)); break;
+      case 'G': this.x = Math.max(0, Math.min(this.cols-1, (p[0]||1)-1)); break;
+      case 'd': this.y = Math.max(0, Math.min(this.rows-1, (p[0]||1)-1)); break;
+      case 'J': this.eraseDisplay(p[0]||0); break;
+      case 'K': this.eraseLine(p[0]||0); break;
+      case 'X':
+        n = p[0]||1;
+        for (i=0;i<n && this.x+i<this.cols;i++) this.grid[this.y][this.x+i]=' ';
+        break;
+      case 'P':
+        n = p[0]||1; row = this.grid[this.y];
+        row.splice(this.x, n);
+        while (row.length < this.cols) row.push(' ');
+        break;
+      case '@':
+        n = p[0]||1; row = this.grid[this.y];
+        for (i=0;i<n;i++) row.splice(this.x, 0, ' ');
+        row.length = this.cols;
+        break;
+      case 'L':
+        n = p[0]||1;
+        for (i=0;i<n;i++){
+          var blank = new Array(this.cols); for (var k=0;k<this.cols;k++) blank[k]=' ';
+          this.grid.splice(this.y, 0, blank); this.grid.pop();
+        }
+        break;
+      case 'M':
+        n = p[0]||1;
+        for (i=0;i<n;i++){
+          this.grid.splice(this.y, 1);
+          var blank2 = new Array(this.cols); for (var k2=0;k2<this.cols;k2++) blank2[k2]=' ';
+          this.grid.push(blank2);
+        }
+        break;
+      case 's': this.sx = this.x; this.sy = this.y; break;
+      case 'u': this.x = this.sx; this.y = this.sy; break;
+      default: break;
+    }
+  };
+  Term.prototype.feed = function(bytes){
+    for (var i=0;i<bytes.length;i++){
+      var b = bytes[i];
+      var ch = String.fromCharCode(b);
+      if (this.state === 0){
+        if (b === 27) { this.state = 1; this.buf = ''; }
+        else if (b === 13) this.x = 0;
+        else if (b === 10) this.nl();
+        else if (b === 8) { if (this.x > 0) this.x--; }
+        else if (b === 9) this.x = Math.min(this.cols-1, (Math.floor(this.x/8)+1)*8);
+        else if (b === 7) { }
+        else if (b >= 32 && b !== 127) this.put(ch);
+      } else if (this.state === 1){
+        if (ch === '[') { this.state = 2; this.buf = ''; }
+        else if (ch === ']') this.state = 3;
+        else if (ch === '(' || ch === ')') this.state = 4;
+        else this.state = 0;
+      } else if (this.state === 2){
+        if (b >= 0x40 && b <= 0x7e){
+          var params = this.buf.length ? this.buf.split(';').map(function(s){ return parseInt(s,10)||0; }) : [];
+          this.csi(params, ch);
+          this.state = 0; this.buf = '';
+        } else {
+          this.buf += ch;
+          if (this.buf.length > 32) { this.state = 0; this.buf = ''; }
+        }
+      } else if (this.state === 3){
+        if (b === 7 || b === 27) this.state = 0;
+      } else if (this.state === 4){
+        this.state = 0;
+      }
+    }
+  };
+  Term.prototype.text = function(){
+    var out = [];
+    for (var y=0;y<this.rows;y++) out.push(this.grid[y].join('').replace(/\s+$/,''));
+    return out.join('\n');
+  };
+
+  var term = null, termMetrics = null, termRaf = 0;
+
+  function measureTerm(){
+    if (termMetrics) return termMetrics;
+    var probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;' +
+      'font:12.5px/1.55 Consolas,"Cascadia Mono",monospace';
+    probe.textContent = 'M'.repeat(100);
+    document.body.appendChild(probe);
+    var rect = probe.getBoundingClientRect();
+    document.body.removeChild(probe);
+    termMetrics = { cw: rect.width / 100, lh: rect.height };
+    return termMetrics;
+  }
+
+  function termSize(){
+    var m = measureTerm();
+    var w = logEl.clientWidth - 20, h = logEl.clientHeight - 14;
+    return { cols: Math.max(40, Math.floor(w / m.cw)), rows: Math.max(10, Math.floor(h / m.lh)) };
+  }
+
+  function termDom(){
+    logEl.innerHTML = '';
+    var wrap = document.createElement('div');
+    wrap.className = 'term-wrap';
+    var pre = document.createElement('pre');
+    pre.className = 'term'; pre.id = 'termPre';
+    var cur = document.createElement('div');
+    cur.className = 'term-cursor'; cur.id = 'termCursor';
+    wrap.appendChild(pre); wrap.appendChild(cur);
+    logEl.appendChild(wrap);
+  }
+
+  function replayTerm(){
+    var pre = document.getElementById('termPre');
+    if (!pre) return;
+    var s = termSize();
+    term = new Term(s.cols, s.rows);
+    var total = 0, start = chunks.length;
+    for (var i = chunks.length - 1; i >= 0; i--){
+      total += chunks[i].bytes.length; start = i;
+      if (total > 65536) break;
+    }
+    for (var k = start; k < chunks.length; k++){
+      if (chunks[k].dir === 'rx') term.feed(chunks[k].bytes);
+    }
+    renderTerm();
+  }
+
+  function renderTerm(){
+    if (!term) return;
+    var pre = document.getElementById('termPre');
+    if (!pre) return;
+    pre.textContent = term.text();
+    var cur = document.getElementById('termCursor');
+    if (cur){
+      var m = measureTerm();
+      cur.style.left = (8 + term.x * m.cw) + 'px';
+      cur.style.top = (6 + term.y * m.lh) + 'px';
+      cur.style.width = m.cw + 'px';
+      cur.style.height = m.lh + 'px';
+    }
+  }
+
+  function scheduleTerm(){
+    if (termRaf) return;
+    termRaf = requestAnimationFrame(function(){ termRaf = 0; renderTerm(); });
+  }
+
+  function relayoutTerm(){
+    if (viewMode !== 'term') return;
+    termMetrics = null;
+    termDom();
+    replayTerm();
+  }
   function addChunk(dir, bytes, isHist){
     var rec = {dir:dir, t:nowStr(), bytes:bytes, hist:!!isHist};
     chunks.push(rec); frames++;
@@ -331,6 +573,14 @@
     if (paused) return;
     var nearBottom = (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 80;
     if (emptyEl && emptyEl.parentNode) emptyEl.parentNode.removeChild(emptyEl);
+    if (viewMode === 'term'){
+      if (dir === 'rx'){
+        if (!term) { termDom(); replayTerm(); }
+        term.feed(bytes);
+        scheduleTerm();
+      }
+      return;
+    }
     if (viewMode === 'detail'){
       var el = render(rec);
       if (!matches(bytes)) el.style.display='none';
@@ -706,6 +956,11 @@
   document.getElementById('tabSeq').onclick = function(){ switchTab('seq'); };
 
   document.getElementById('view').onchange = function(){ setView(this.value); };
+  var rzTimer = null;
+  window.addEventListener('resize', function(){
+    clearTimeout(rzTimer);
+    rzTimer = setTimeout(relayoutTerm, 250);
+  });
   (function(){
     var hidden = localStorage.getItem('sh.side') === 'hidden';
     document.body.classList.toggle('side-hidden', hidden);
@@ -717,6 +972,7 @@
       localStorage.setItem('sh.side', h ? 'hidden' : 'shown');
       b.classList.toggle('on', !h);
       logEl.scrollTop = logEl.scrollHeight;
+      setTimeout(relayoutTerm, 60);
     };
   })();
   renderQuick(); renderSeq(); setView(viewMode); connect();
