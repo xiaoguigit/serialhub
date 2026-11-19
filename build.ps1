@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     Build SerialHub from source.
     - extracts hub4com.exe from the vendored com0com package if bin\hub4com.exe is missing
@@ -40,7 +40,7 @@ if ($LASTEXITCODE -ne 0) { throw 'serialweb build failed' }
 # --- control panel ------------------------------------------------------
 Write-Host 'compiling SerialHub.exe ...'
 & $csc /nologo /target:winexe /codepage:65001 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll `
-    "/out:$(Join-Path $Root 'SerialHub.exe')" (Join-Path $Root 'ui\SerialHubUi.cs')
+    "/out:$(Join-Path $Root 'SerialHub.exe')" (Join-Path $Root 'ui\SerialHubUi.cs') (Join-Path $Root 'ui\TermScreen.cs')
 if ($LASTEXITCODE -ne 0) { throw 'control panel build failed' }
 
 Write-Host 'build OK' -ForegroundColor Green

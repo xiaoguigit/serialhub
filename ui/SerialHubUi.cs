@@ -302,8 +302,8 @@ namespace SerialHubUi
         private Label lblState, lblInfo, lblHint;
         private TextBox txtLog;
         private TabControl tabs;
-        private TextBox txtData;
-        private CheckBox chkHexData;
+        private TermView termView;
+
         private Button btnClearData;
         private Label lblTap;
         private TcpClient tap;
@@ -316,6 +316,9 @@ namespace SerialHubUi
         private CheckBox chkShowTx;
         private CheckBox chkBs08;
         private ToolTip tips;
+        private TermScreen screen;
+
+
 
         private volatile bool tapConnected;
         private System.Windows.Forms.Timer timer;
@@ -343,6 +346,7 @@ namespace SerialHubUi
             timer.Interval = 1000;
             timer.Tick += delegate { OnTick(); };
             timer.Start();
+
             Proxy.Line += delegate(string s) { BeginInvoke(new Action(delegate { AppendLog(s); })); };
         }
 
@@ -454,30 +458,28 @@ namespace SerialHubUi
             Panel dataBar = new Panel();
             dataBar.Dock = DockStyle.Top;
             dataBar.Height = 28;
-            chkHexData = new CheckBox();
-            chkHexData.Text = "HEX";
-            chkHexData.SetBounds(6, 5, 60, 20);
-            chkHexData.Checked = false;
-            chkHexData.CheckedChanged += delegate { txtData.Clear(); };
-            dataBar.Controls.Add(chkHexData);
-            btnClearData = MakeButton("清空", 70, 3, 56, 22);
-            btnClearData.Click += delegate { txtData.Clear(); };
+            btnClearData = MakeButton("清空", 6, 3, 56, 22);
+            btnClearData.Click += delegate
+            {
+                if (screen != null) { screen.Clear(); }
+                if (termView != null) termView.Invalidate();
+            };
             dataBar.Controls.Add(btnClearData);
             chkEcho = new CheckBox();
             chkEcho.Text = "本地回显";
-            chkEcho.SetBounds(130, 5, 80, 20);
+            chkEcho.SetBounds(70, 5, 80, 20);
             chkEcho.Checked = false;
             dataBar.Controls.Add(chkEcho);
 
             chkShowTx = new CheckBox();
             chkShowTx.Text = "显示 TX";
-            chkShowTx.SetBounds(214, 5, 80, 20);
+            chkShowTx.SetBounds(154, 5, 80, 20);
             chkShowTx.Checked = false;
             dataBar.Controls.Add(chkShowTx);
 
             chkBs08 = new CheckBox();
             chkBs08.Text = "BS=08";
-            chkBs08.SetBounds(300, 5, 76, 20);
+            chkBs08.SetBounds(240, 5, 76, 20);
             chkBs08.Checked = false;
             if (tips == null) tips = new ToolTip();
             tips.SetToolTip(chkBs08, "Backspace 发送 0x08（勾选）或 0x7F（默认）。板卡上 stty -a 看 erase 是 ^H 还是 ^?");
@@ -487,7 +489,7 @@ namespace SerialHubUi
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(384, 7);
+            lblTap.Location = new Point(324, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
@@ -527,19 +529,13 @@ namespace SerialHubUi
             sendBar.Controls.Add(txtSend);
             sendBar.Controls.Add(sendRight);
 
-            txtData = new TextBox();
-            txtData.Multiline = true;
-            txtData.ReadOnly = true;
-            txtData.ScrollBars = ScrollBars.Vertical;
-            txtData.Dock = DockStyle.Fill;
-            txtData.BackColor = Color.FromArgb(17, 22, 29);
-            txtData.ForeColor = Color.FromArgb(201, 209, 217);
-            txtData.Font = new Font("Consolas", 9F);
-            txtData.BorderStyle = BorderStyle.None;
-            txtData.WordWrap = true;
-            txtData.Cursor = Cursors.IBeam;
-            txtData.Click += delegate { if (txtSend != null) txtSend.Focus(); };
-            pageData.Controls.Add(txtData);
+            termView = new TermView();
+            termView.Font = new Font("Consolas", 9F);   // must be set after parenting too
+            termView.Dock = DockStyle.Fill;
+            termView.Cursor = Cursors.IBeam;
+            termView.Resize += delegate { EnsureScreen(); };
+            termView.Click += delegate { if (txtSend != null) txtSend.Focus(); };
+            pageData.Controls.Add(termView);
             pageData.Controls.Add(dataBar);
             pageData.Controls.Add(sendBar);
 
@@ -955,41 +951,27 @@ namespace SerialHubUi
             }
         }
 
-        private void AppendData(byte[] b)
+        private void EnsureScreen()
         {
-            AppendData(b, false);
+            if (termView == null) return;
+            int cw = (int)Math.Round(TextRenderer.MeasureText("MMMMMMMMMM", termView.Font).Width / 10.0);
+            int ch = termView.Font.Height;
+            if (cw <= 0) cw = 7;
+            if (ch <= 0) ch = 14;
+            int cols = Math.Max(20, (termView.ClientSize.Width - 10) / cw - 1);
+            int rows = Math.Max(5, (termView.ClientSize.Height - 8) / ch);
+            if (screen == null) screen = new TermScreen(cols, rows);
+            else if (screen.Cols != cols || screen.Rows != rows) screen.Resize(cols, rows);
+            termView.Screen = screen;
         }
 
         private void AppendData(byte[] b, bool isTx)
         {
-            if (txtData == null || txtData.IsDisposed) return;
-            StringBuilder sb = new StringBuilder();
-            if (chkHexData != null && chkHexData.Checked)
-            {
-                for (int i = 0; i < b.Length; i++) sb.Append(b[i].ToString("X2")).Append(' ');
-                sb.Append("\r\n");
-            }
-            else
-            {
-                for (int i = 0; i < b.Length; i++)
-                {
-                    byte x = b[i];
-                    if (x == 13) continue;
-                    if (x == 10) { sb.Append("\r\n"); continue; }
-                    if (x == 9) { sb.Append('\t'); continue; }
-                    if (x >= 32 && x < 127) sb.Append((char)x);
-                    else sb.Append('.');
-                }
-            }
-            txtData.AppendText(sb.ToString());
-            if (txtData.TextLength > 200000)
-            {
-                txtData.Text = txtData.Text.Substring(txtData.TextLength - 150000);
-            }
-            txtData.SelectionStart = txtData.TextLength;
-            txtData.ScrollToCaret();
+            EnsureScreen();
+            if (screen == null) return;
+            screen.Feed(b);
+            termView.Invalidate();
         }
-
         private void UpdateState()
         {
             bool run = Proxy.Running;
