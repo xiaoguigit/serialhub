@@ -311,13 +311,10 @@ namespace SerialHubUi
         private volatile bool tapRun;
         private readonly object tapWriteLock = new object();
         private TextBox txtSend;
-        private Button btnSendData;
-        private CheckBox chkCrlfSend;
-        private CheckBox chkHexSend;
+
         private CheckBox chkEcho;
         private CheckBox chkShowTx;
-        private Button btnDirect;
-        private bool directMode;
+
         private volatile bool tapConnected;
         private System.Windows.Forms.Timer timer;
         private long logPos;
@@ -490,52 +487,29 @@ namespace SerialHubUi
 
             Panel sendRight = new Panel();
             sendRight.Dock = DockStyle.Right;
-            sendRight.Width = 500;
+            sendRight.Width = 430;
 
-            btnSendData = MakeButton("发送", 4, 2, 56, 24);
-            btnSendData.Click += delegate { SendFromPanel(); };
-            sendRight.Controls.Add(btnSendData);
-
-            chkCrlfSend = new CheckBox();
-            chkCrlfSend.Text = "+CRLF";
-            chkCrlfSend.SetBounds(66, 4, 68, 20);
-            chkCrlfSend.Checked = true;
-            sendRight.Controls.Add(chkCrlfSend);
-
-            chkHexSend = new CheckBox();
-            chkHexSend.Text = "HEX";
-            chkHexSend.SetBounds(136, 4, 56, 20);
-            sendRight.Controls.Add(chkHexSend);
-
-            btnDirect = MakeButton("直通", 196, 2, 72, 24);
-            btnDirect.Click += delegate
-            {
-                directMode = !directMode;
-                btnDirect.BackColor = directMode ? Color.FromArgb(31, 111, 235) : SystemColors.Control;
-                btnDirect.ForeColor = directMode ? Color.White : SystemColors.ControlText;
-                txtSend.Text = "";
-                txtSend.BackColor = directMode ? Color.FromArgb(232, 245, 233) : SystemColors.Window;
-                txtSend.Focus();
-            };
-            sendRight.Controls.Add(btnDirect);
-
-            string[] quick = new string[] { "Ctrl+C", "Ctrl+D", "Esc", "Tab" };
-            int qx = 280;
+            string[] quick = new string[] { "Ctrl+C", "Ctrl+D", "Esc", "Tab", "↑", "↓", "Enter" };
+            int qx = 4;
             foreach (string label in quick)
             {
-                Button qb = MakeButton(label, qx, 2, 50, 24);
+                Button qb = MakeButton(label, qx, 2, 54, 24);
                 string cap = label;
                 qb.Click += delegate { SendQuick(cap); };
                 sendRight.Controls.Add(qb);
-                qx += 54;
+                qx += 58;
             }
-
             txtSend = new TextBox();
             txtSend.Dock = DockStyle.Fill;
             txtSend.Font = new Font("Consolas", 9F);
+            txtSend.Multiline = true;
+            txtSend.AcceptsTab = true;          // otherwise TAB is eaten by focus navigation
+            txtSend.WordWrap = false;
+            txtSend.ScrollBars = ScrollBars.None;
+            txtSend.BackColor = Color.FromArgb(232, 245, 233);
             txtSend.KeyDown += TxtSend_KeyDown;
             txtSend.KeyPress += TxtSend_KeyPress;
-            txtSend.Enter += delegate { if (directMode) txtSend.Text = ""; };
+            txtSend.Enter += delegate { txtSend.Text = ""; };
 
             sendBar.Controls.Add(txtSend);
             sendBar.Controls.Add(sendRight);
@@ -550,6 +524,8 @@ namespace SerialHubUi
             txtData.Font = new Font("Consolas", 9F);
             txtData.BorderStyle = BorderStyle.None;
             txtData.WordWrap = true;
+            txtData.Cursor = Cursors.IBeam;
+            txtData.Click += delegate { if (txtSend != null) txtSend.Focus(); };
             pageData.Controls.Add(txtData);
             pageData.Controls.Add(dataBar);
             pageData.Controls.Add(sendBar);
@@ -871,17 +847,6 @@ namespace SerialHubUi
                 Thread.Sleep(800);
             }
         }
-        private static byte[] HexToBytes(string s)
-        {
-            StringBuilder sb = new StringBuilder();
-            foreach (char c in s) if (Uri.IsHexDigit(c)) sb.Append(c);
-            string hex = sb.ToString();
-            if (hex.Length % 2 != 0) hex = hex.Substring(0, hex.Length - 1);
-            byte[] b = new byte[hex.Length / 2];
-            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
-            return b;
-        }
-
         private void SendQuick(string what)
         {
             switch (what)
@@ -890,13 +855,14 @@ namespace SerialHubUi
                 case "Ctrl+D": TapWrite(new byte[] { 4 }); break;
                 case "Esc":    TapWrite(new byte[] { 27 }); break;
                 case "Tab":    TapWrite(new byte[] { 9 }); break;
+                case "Enter":  TapWrite(new byte[] { 13 }); break;
+                case "↑":      TapWrite(new byte[] { 27, 91, 65 }); break;
+                case "↓":      TapWrite(new byte[] { 27, 91, 66 }); break;
             }
         }
 
         private void TxtSend_KeyDown(object sender, KeyEventArgs e)
         {
-            if (!directMode) return;
-
             byte[] data = null;
             if (e.Control && e.KeyCode >= Keys.A && e.KeyCode <= Keys.Z)
             {
@@ -931,28 +897,11 @@ namespace SerialHubUi
 
         private void TxtSend_KeyPress(object sender, KeyPressEventArgs e)
         {
-            if (!directMode) return;
             if (e.KeyChar < 32) return;                 // control keys are handled in KeyDown
             TapWrite(Encoding.UTF8.GetBytes(e.KeyChar.ToString()));
             txtSend.Clear();
             e.Handled = true;
         }
-        private void SendFromPanel()
-        {
-            if (txtSend == null) return;
-            string text = txtSend.Text;
-            if (string.IsNullOrEmpty(text)) return;
-            byte[] data;
-            if (chkHexSend != null && chkHexSend.Checked) data = HexToBytes(text);
-            else
-            {
-                string payload = text;
-                if (chkCrlfSend == null || chkCrlfSend.Checked) payload += "\r\n";
-                data = Encoding.UTF8.GetBytes(payload);
-            }
-            if (TapWrite(data)) txtSend.Clear();
-        }
-
         private bool TapWrite(byte[] data)
         {
             // writes go through the HTTP API so that the gateway puts them on the bus
