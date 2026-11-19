@@ -96,6 +96,8 @@
     color:var(--fg);white-space:pre;overflow:hidden;letter-spacing:0}
   .term-cursor{position:absolute;width:1ch;height:1.1em;background:var(--accent);
     opacity:.45;border-radius:1px;pointer-events:none}
+  .term-wrap:focus{outline:1px solid var(--accent);outline-offset:-1px}
+  .term-wrap:focus .term-cursor{opacity:.85}
   body.view-term #mode{opacity:.35;pointer-events:none}
   body.view-term #filter{opacity:.35;pointer-events:none}
   pre.stream .ts{color:var(--dim)}
@@ -159,6 +161,7 @@
         <option value="plain">纯文本</option>
         <option value="term">终端（全屏程序）</option>
       </select>
+      <span class="hint" id="termHint" style="display:none;color:var(--accent)">点击终端画面后可直接打字（Ctrl+C/D 等有效）</span>
       <div class="seg" id="mode">
         <button data-m="ascii">ASCII</button>
         <button data-m="hex">HEX</button>
@@ -166,6 +169,7 @@
       </div>
       <label class="chk"><input type="checkbox" id="ts" checked> 时间戳</label>
       <label class="chk"><input type="checkbox" id="auto" checked> 自动滚动</label>
+      <label class="chk" title="设备不回显时勾选，键盘输入会直接显示在终端里"><input type="checkbox" id="echo"> 本地回显</label>
       <input type="text" id="filter" placeholder="过滤（ASCII/HEX 包含）" style="width:170px">
     </div>
 
@@ -349,7 +353,15 @@
     document.body.classList.add('view-' + m);
     var sel = document.getElementById('view');
     if (sel) sel.value = m;
+    var th = document.getElementById('termHint');
+    if (th) th.style.display = (m === 'term') ? '' : 'none';
     rebuild();
+    if (m === 'term') {
+      setTimeout(function(){
+        var w = document.querySelector('.term-wrap');
+        if (w) w.focus();
+      }, 60);
+    }
   }
 
   // ------------------------------------------------------------ terminal emulator (VT100 subset)
@@ -490,6 +502,7 @@
   };
 
   var term = null, termMetrics = null, termRaf = 0;
+  var localEcho = false;
 
   function measureTerm(){
     if (termMetrics) return termMetrics;
@@ -510,10 +523,92 @@
     return { cols: Math.max(40, Math.floor(w / m.cw)), rows: Math.max(10, Math.floor(h / m.lh)) };
   }
 
+  function utf8Bytes(str){
+    var out = [];
+    for (var i=0;i<str.length;i++){
+      var c = str.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) { out.push(0xC0 | (c >> 6), 0x80 | (c & 63)); }
+      else if (c < 0xD800 || c >= 0xE000) { out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+      else {
+        i++;
+        var c2 = str.charCodeAt(i);
+        var cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      }
+    }
+    return out;
+  }
+
+  function sendRawBytes(bytes){
+    if (!bytes || !bytes.length) return;
+    var hex = bytes.map(function(b){ var h = b.toString(16); return h.length < 2 ? '0' + h : h; }).join(' ');
+    fetch('/api/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: hex, encoding: 'hex' })
+    }).then(function(r){ return r.json(); }).then(function(j){
+      if (!j.ok) toast('发送失败：hub 未连接');
+    }).catch(function(){ toast('发送失败'); });
+  }
+
+  var TERM_SEQ = {
+    'Enter': [13], 'Backspace': [127], 'Tab': [9], 'Escape': [27],
+    'ArrowUp': [27,91,65], 'ArrowDown': [27,91,66], 'ArrowRight': [27,91,67], 'ArrowLeft': [27,91,68],
+    'Home': [27,91,72], 'End': [27,91,70], 'Insert': [27,91,50,126], 'Delete': [27,91,51,126],
+    'PageUp': [27,91,53,126], 'PageDown': [27,91,54,126]
+  };
+  var TERM_FN = {
+    'F1': [27,79,80], 'F2': [27,79,81], 'F3': [27,79,82], 'F4': [27,79,83],
+    'F5': [27,91,49,53,126], 'F6': [27,91,49,55,126], 'F7': [27,91,49,56,126],
+    'F8': [27,91,49,57,126], 'F9': [27,91,50,48,126], 'F10': [27,91,50,49,126],
+    'F11': [27,91,50,51,126], 'F12': [27,91,50,52,126]
+  };
+
+  function termKey(e){
+    if (e.isComposing) return;
+    var k = e.key, bytes = null;
+
+    if (e.ctrlKey && !e.metaKey){
+      if (e.shiftKey && k.length === 1) return;        // 留给浏览器复制/粘贴
+      if (k.length === 1){
+        var uc = k.toUpperCase();
+        if (uc >= 'A' && uc <= 'Z') bytes = [uc.charCodeAt(0) - 64];
+        else if (k === '[') bytes = [27];
+        else if (k === '\\') bytes = [28];
+        else if (k === ']') bytes = [29];
+        else if (k === '^') bytes = [30];
+        else if (k === '_') bytes = [31];
+        else if (k === ' ' || k === '@') bytes = [0];
+      }
+      if (!bytes && k === 'Backspace') bytes = [8];
+      if (!bytes && k === 'Enter') bytes = [13];
+      if (!bytes && k === 'Tab') bytes = [9];
+    }
+    else if (e.altKey && k.length === 1){
+      bytes = [27].concat(utf8Bytes(k));               // Alt+<char> = ESC + char
+    }
+    else if (TERM_SEQ[k]) bytes = TERM_SEQ[k];
+    else if (TERM_FN[k]) bytes = TERM_FN[k];
+    else if (k.length === 1) bytes = utf8Bytes(k);
+
+    if (!bytes) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sendRawBytes(bytes);
+    if (localEcho && term){ term.feed(new Uint8Array(bytes)); scheduleTerm(); }
+  }
+
   function termDom(){
     logEl.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.className = 'term-wrap';
+    wrap.tabIndex = 0;
+    wrap.addEventListener('keydown', termKey);
+    wrap.addEventListener('paste', function(e){
+      e.preventDefault();
+      var txt = (e.clipboardData || window.clipboardData).getData('text');
+      if (txt) sendRawBytes(utf8Bytes(txt.replace(/\r?\n/g, '\r')));
+    });
     var pre = document.createElement('pre');
     pre.className = 'term'; pre.id = 'termPre';
     var cur = document.createElement('div');
@@ -675,6 +770,7 @@
     for (var i=0;i<ts.length;i++) ts[i].style.display = showTs?'':'none';
   };
   document.getElementById('auto').onchange = function(){ autoScroll = this.checked; };
+  document.getElementById('echo').onchange = function(){ localEcho = this.checked; };
   document.getElementById('filter').oninput = function(){
     var f=this.value.trim().toLowerCase();
     var nodes=logEl.querySelectorAll('.chunk');

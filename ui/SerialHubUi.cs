@@ -309,6 +309,12 @@ namespace SerialHubUi
         private TcpClient tap;
         private Thread tapThread;
         private volatile bool tapRun;
+        private readonly object tapWriteLock = new object();
+        private TextBox txtSend;
+        private Button btnSendData;
+        private CheckBox chkCrlfSend;
+        private CheckBox chkHexSend;
+        private CheckBox chkEcho;
         private volatile bool tapConnected;
         private System.Windows.Forms.Timer timer;
         private long logPos;
@@ -455,12 +461,64 @@ namespace SerialHubUi
             btnClearData = MakeButton("清空", 70, 3, 56, 22);
             btnClearData.Click += delegate { txtData.Clear(); };
             dataBar.Controls.Add(btnClearData);
+            chkEcho = new CheckBox();
+            chkEcho.Text = "本地回显";
+            chkEcho.SetBounds(130, 5, 80, 20);
+            chkEcho.Checked = false;
+            dataBar.Controls.Add(chkEcho);
+
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(134, 7);
+            lblTap.Location = new Point(216, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
+
+            Panel sendBar = new Panel();
+            sendBar.Dock = DockStyle.Bottom;
+            sendBar.Height = 36;
+            sendBar.Padding = new Padding(4, 5, 4, 4);
+
+            Panel sendRight = new Panel();
+            sendRight.Dock = DockStyle.Right;
+            sendRight.Width = 420;
+
+            btnSendData = MakeButton("发送", 4, 2, 56, 24);
+            btnSendData.Click += delegate { SendFromPanel(); };
+            sendRight.Controls.Add(btnSendData);
+
+            chkCrlfSend = new CheckBox();
+            chkCrlfSend.Text = "+CRLF";
+            chkCrlfSend.SetBounds(66, 4, 68, 20);
+            chkCrlfSend.Checked = true;
+            sendRight.Controls.Add(chkCrlfSend);
+
+            chkHexSend = new CheckBox();
+            chkHexSend.Text = "HEX";
+            chkHexSend.SetBounds(136, 4, 56, 20);
+            sendRight.Controls.Add(chkHexSend);
+
+            string[] quick = new string[] { "Ctrl+C", "Ctrl+D", "Esc", "Tab" };
+            int qx = 196;
+            foreach (string label in quick)
+            {
+                Button qb = MakeButton(label, qx, 2, 50, 24);
+                string cap = label;
+                qb.Click += delegate { SendQuick(cap); };
+                sendRight.Controls.Add(qb);
+                qx += 54;
+            }
+
+            txtSend = new TextBox();
+            txtSend.Dock = DockStyle.Fill;
+            txtSend.Font = new Font("Consolas", 9F);
+            txtSend.KeyDown += delegate(object o, KeyEventArgs ke)
+            {
+                if (ke.KeyCode == Keys.Enter) { ke.SuppressKeyPress = true; SendFromPanel(); }
+            };
+
+            sendBar.Controls.Add(txtSend);
+            sendBar.Controls.Add(sendRight);
 
             txtData = new TextBox();
             txtData.Multiline = true;
@@ -474,6 +532,7 @@ namespace SerialHubUi
             txtData.WordWrap = true;
             pageData.Controls.Add(txtData);
             pageData.Controls.Add(dataBar);
+            pageData.Controls.Add(sendBar);
 
             TabPage pageLog = new TabPage("运行日志");
             txtLog = new TextBox();
@@ -750,6 +809,72 @@ namespace SerialHubUi
                 if (!tapRun) break;
                 try { BeginInvoke(new Action(delegate { SetTapLabel("重连中…", false); })); } catch { }
                 Thread.Sleep(800);
+            }
+        }
+
+        private static byte[] HexToBytes(string s)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in s) if (Uri.IsHexDigit(c)) sb.Append(c);
+            string hex = sb.ToString();
+            if (hex.Length % 2 != 0) hex = hex.Substring(0, hex.Length - 1);
+            byte[] b = new byte[hex.Length / 2];
+            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            return b;
+        }
+
+        private void SendQuick(string what)
+        {
+            switch (what)
+            {
+                case "Ctrl+C": TapWrite(new byte[] { 3 }); break;
+                case "Ctrl+D": TapWrite(new byte[] { 4 }); break;
+                case "Esc":    TapWrite(new byte[] { 27 }); break;
+                case "Tab":    TapWrite(new byte[] { 9 }); break;
+            }
+        }
+
+        private void SendFromPanel()
+        {
+            if (txtSend == null) return;
+            string text = txtSend.Text;
+            if (string.IsNullOrEmpty(text)) return;
+            byte[] data;
+            if (chkHexSend != null && chkHexSend.Checked)
+            {
+                data = HexToBytes(text);
+            }
+            else
+            {
+                string payload = text;
+                if (chkCrlfSend == null || chkCrlfSend.Checked) payload += "\r\n";
+                data = Encoding.UTF8.GetBytes(payload);
+            }
+            if (TapWrite(data)) txtSend.Clear();
+        }
+
+        private bool TapWrite(byte[] data)
+        {
+            if (!tapConnected || tap == null)
+            {
+                SetTapLabel("未连接，无法发送", false);
+                return false;
+            }
+            try
+            {
+                lock (tapWriteLock)
+                {
+                    NetworkStream st = tap.GetStream();
+                    st.Write(data, 0, data.Length);
+                    st.Flush();
+                }
+                if (chkEcho != null && chkEcho.Checked) AppendData(data);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SetTapLabel("发送失败: " + ex.Message, false);
+                return false;
             }
         }
 
