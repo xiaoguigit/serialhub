@@ -287,6 +287,7 @@ Agent 通常跑在 Linux 开发机上，只要能访问这台电脑的 2101（TC
 | `tools\serialhub_mcp.py` | **MCP 服务器（stdio）**，暴露 4 个工具给 Agent |
 | `tools\serialctl.py` | 命令行客户端，脚本/无 MCP 时用 |
 | `tools\skills\serial\SKILL.md` | Claude Code 技能说明（告诉 Agent 何时、怎么用） |
+| `tools\MCP接入说明.md` | **随包发布的接入手册**（前置条件、注册、工具、排障），拷到 Agent 机器照着做即可 |
 
 工具：
 

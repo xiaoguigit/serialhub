@@ -58,7 +58,17 @@
   * 配置在 etc\serialhub.ini，改完在面板里停止再启动即可。
   * 日志在 logs\ 目录。
 
-六、目录说明
+六、给 AI Agent 用（MCP）
+-------------------------
+如果想让 Claude Code / Codex 这类 Agent 直接读写板卡串口：
+  1. 把安装目录下的 tools 文件夹拷到 Agent 所在机器；
+  2. 在那边执行： python3 tools/install_mcp.py --host <本机IP>
+     它会自动注册 MCP（Claude Code / Codex）并装好配套技能；
+  3. 自检： python3 tools/install_mcp.py --check --host <本机IP>
+
+详细步骤、工具列表、常见问题见： tools\MCP接入说明.md
+
+七、目录说明
 ------------
   SerialHub.exe      控制面板（双击运行）
   bin\               串口引擎 hub4com.exe 与监控网关 serialweb.exe

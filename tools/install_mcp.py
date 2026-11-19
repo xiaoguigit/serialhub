@@ -116,6 +116,36 @@ def install_skill(args, dry):
         shutil.copytree(SKILL, dst)
 
 
+def check(args) -> int:
+    import socket
+    import urllib.request
+    print("checking %s:%d (tcp) ..." % (args.host, args.port))
+    try:
+        s = socket.create_connection((args.host, args.port), timeout=5)
+        s.close()
+    except OSError as exc:
+        print("  TCP FAILED: %s" % exc)
+        return 2
+    print("  TCP ok")
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    url = "http://%s:%d/api/status" % (args.host, args.web)
+    try:
+        with opener.open(url, timeout=5) as r:
+            import json
+            st = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as exc:
+        print("  HTTP /api/status FAILED: %s" % exc)
+        print("  (the serial side still works; only the web gateway is unreachable)")
+        return 0
+    print("  serial   : %s" % st.get("serial"))
+    print("  upstream : %s" % st.get("upstream"))
+    print("  clients  : %s" % st.get("viewers"))
+    if not st.get("upstream"):
+        print("  WARNING: the proxy is running but not connected to the serial port")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="register SerialHub MCP for Claude Code / Codex")
     ap.add_argument("--host", default="127.0.0.1", help="SerialHub host the agent should use")
@@ -124,7 +154,11 @@ def main() -> int:
     ap.add_argument("--python", default=sys.executable, help="python interpreter to record")
     ap.add_argument("--uninstall", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="only print what would be done")
+    ap.add_argument("--check", action="store_true", help="only test connectivity to the proxy")
     args = ap.parse_args()
+
+    if args.check:
+        return check(args)
 
     print("SerialHub MCP installer")
     print("  script : " + MCP)
