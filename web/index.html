@@ -1,0 +1,707 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SerialHub Monitor</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c232c; --line:#2a323d;
+    --fg:#e6edf3; --dim:#8b949e; --rx:#58a6ff; --tx:#d29922;
+    --ok:#3fb950; --bad:#f85149; --accent:#388bfd;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:13px/1.45 "Segoe UI",-apple-system,"Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;overflow:hidden}
+  header{display:flex;align-items:center;gap:12px;padding:8px 14px;
+    background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap;flex:0 0 auto}
+  .brand{font-weight:600;font-size:15px;letter-spacing:.2px}
+  .brand span{color:var(--dim);font-weight:400}
+  .pill{font:12px/1 Consolas,monospace;padding:4px 8px;border-radius:20px;
+    background:var(--panel2);border:1px solid var(--line);color:var(--dim)}
+  .pill.ok{color:var(--ok);border-color:var(--ok)}
+  .pill.bad{color:var(--bad);border-color:var(--bad)}
+  .spacer{flex:1}
+  .stat{font:12px Consolas,monospace;color:var(--dim)}
+  .stat b{color:var(--fg);font-weight:600}
+
+  .app{flex:1;display:flex;min-height:0}
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .side{width:310px;flex:0 0 310px;border-left:1px solid var(--line);
+    background:var(--panel);display:flex;flex-direction:column;min-height:0}
+
+  .toolbar{display:flex;align-items:center;gap:7px;padding:7px 14px;
+    background:var(--panel2);border-bottom:1px solid var(--line);flex-wrap:wrap;flex:0 0 auto}
+  button,select,input{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:4px 9px;font-size:12px;font-family:inherit;outline:none}
+  button{cursor:pointer}
+  button:hover{border-color:var(--dim)}
+  button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+  button.mini{padding:2px 6px;font-size:11px}
+  input[type=text],input[type=number]{min-width:0}
+  .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .seg button{border:0;border-radius:0;padding:4px 8px;background:var(--panel2)}
+  .seg button.on{background:var(--accent);color:#fff}
+  .chk{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:12px;user-select:none}
+
+  main.log{flex:1;overflow-y:auto;padding:8px 12px 2px;min-height:0}
+  .chunk{margin:0 0 5px;padding:5px 8px;border-left:2px solid var(--line);
+    background:color-mix(in srgb, var(--panel) 70%, var(--bg));border-radius:0 6px 6px 0}
+  .chunk.tx{border-left-color:var(--tx)}
+  .chunk.rx{border-left-color:var(--rx)}
+  .chunk.hist{opacity:.55;border-left-style:dashed}
+  .chead{display:flex;align-items:center;gap:8px;margin-bottom:1px;
+    font:11px Consolas,monospace;color:var(--dim)}
+  .tag{font-weight:700;letter-spacing:.5px}
+  .tag.rx{color:var(--rx)} .tag.tx{color:var(--tx)}
+  pre{margin:0;font:12.5px/1.5 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;word-break:break-all}
+  pre.hex{color:var(--dim);font-size:12px}
+  pre.ascii{color:var(--fg)}
+  body.mode-ascii pre.hex{display:none}
+  body.mode-hex pre.ascii{display:none}
+
+  footer{display:flex;gap:7px;align-items:center;padding:8px 14px;
+    background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap;flex:0 0 auto}
+  footer input[type=text]{flex:1}
+  .hint{color:var(--dim);font-size:11px}
+
+  .tabs{display:flex;border-bottom:1px solid var(--line);flex:0 0 auto}
+  .tabs button{flex:1;border:0;border-radius:0;background:transparent;padding:8px;color:var(--dim)}
+  .tabs button.on{color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+  .pane{flex:1;overflow-y:auto;padding:8px;display:none;min-height:0}
+  .pane.on{display:block}
+  .qitem{border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-bottom:6px;
+    background:var(--panel2)}
+  .qhead{display:flex;align-items:center;gap:6px}
+  .qname{font-weight:600;font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .qdata{font:11px Consolas,monospace;color:var(--dim);margin:3px 0 0;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .qbtns{display:flex;gap:4px;margin-top:5px}
+  .qbtns button{flex:1;padding:3px 0;font-size:11px}
+  .form{border:1px dashed var(--line);border-radius:6px;padding:8px;margin-top:8px;background:var(--panel2)}
+  .form label{display:block;font-size:11px;color:var(--dim);margin:5px 0 2px}
+  .form input,.form select{width:100%;padding:4px 6px}
+  .form .row{display:flex;gap:6px;align-items:center;margin-top:6px}
+  .empty{color:var(--dim);text-align:center;padding:26px 0;font-size:12px}
+  pre.stream{margin:0;padding:0;font:12.5px/1.55 Consolas,"Cascadia Mono",monospace;
+    white-space:pre-wrap;word-break:break-all;color:var(--fg)}
+  pre.stream .ts{color:var(--dim)}
+  pre.stream .seg.hist{opacity:.55}
+
+  .step{border:1px solid var(--line);border-radius:6px;padding:5px 7px;margin-bottom:5px;
+    background:var(--panel2);display:flex;align-items:center;gap:5px}
+  .step.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .step .idx{font:11px Consolas,monospace;color:var(--dim);width:14px}
+  .step .nm{flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .step input[type=number]{width:64px;padding:2px 4px;font-size:11px}
+  .seqctl{position:sticky;bottom:0;background:var(--panel);padding-top:8px;border-top:1px solid var(--line)}
+  .seqctl .row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  .seqctl label{font-size:11px;color:var(--dim);white-space:nowrap}
+
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}
+  @media (max-width:900px){
+    .app{flex-direction:column}
+    .side{width:auto;flex:0 0 auto;border-left:0;border-top:1px solid var(--line);max-height:45vh}
+  }
+</style>
+</head>
+<body class="mode-both">
+
+<header>
+  <div class="brand">SerialHub <span>Monitor</span></div>
+  <div class="pill" id="serial">...</div>
+  <div class="pill" id="conn">connecting</div>
+  <div class="spacer"></div>
+  <div class="stat">RX <b id="rx">0</b>B</div>
+  <div class="stat">TX <b id="tx">0</b>B</div>
+  <div class="stat">frames <b id="frames">0</b></div>
+  <div class="stat">viewers <b id="viewers">-</b></div>
+  <select id="theme" title="配色主题">
+    <option value="github">GitHub Dark</option>
+    <option value="solarized">Solarized Dark</option>
+    <option value="solarized-light">Solarized Light</option>
+    <option value="dracula">Dracula</option>
+    <option value="nord">Nord</option>
+    <option value="gruvbox">Gruvbox</option>
+    <option value="tango">Tango (Linux)</option>
+    <option value="monokai">Monokai</option>
+    <option value="contrast">高对比度</option>
+  </select>
+</header>
+
+<div class="app">
+  <div class="main">
+    <div class="toolbar">
+      <button id="pause">暂停</button>
+      <button id="clear">清空</button>
+      <button id="save">保存日志</button>
+      <select id="view" title="显示方式">
+        <option value="detail">详细（分块）</option>
+        <option value="ts">简洁（时间戳）</option>
+        <option value="plain">纯文本</option>
+      </select>
+      <div class="seg" id="mode">
+        <button data-m="ascii">ASCII</button>
+        <button data-m="hex">HEX</button>
+        <button data-m="both" class="on">双栏</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="ts" checked> 时间戳</label>
+      <label class="chk"><input type="checkbox" id="auto" checked> 自动滚动</label>
+      <input type="text" id="filter" placeholder="过滤（ASCII/HEX 包含）" style="width:170px">
+    </div>
+
+    <main class="log" id="log"><div class="empty" id="empty">等待串口数据 …</div></main>
+
+    <footer>
+      <select id="enc">
+        <option value="ascii">ASCII</option>
+        <option value="hex">HEX</option>
+      </select>
+      <input type="text" id="sendbox" placeholder="发送数据，回车即发（HEX 用空格分隔）">
+      <label class="chk"><input type="checkbox" id="crlf" checked> +CRLF</label>
+      <button class="primary" id="send">发送</button>
+      <label class="chk"><input type="checkbox" id="repeat"> 循环</label>
+      <input type="number" id="repms" value="1000" min="50" step="50" style="width:70px" title="循环间隔 ms">
+      <span class="hint" id="hint"></span>
+    </footer>
+  </div>
+
+  <aside class="side">
+    <div class="tabs">
+      <button id="tabQuick" class="on">快捷指令</button>
+      <button id="tabSeq">序列发送</button>
+    </div>
+
+    <div class="pane on" id="paneQuick">
+      <div id="qlist"></div>
+      <button class="primary" id="qadd" style="width:100%;margin-top:2px">+ 新增指令</button>
+      <div class="form" id="qform" style="display:none">
+        <label>名称</label>
+        <input type="text" id="qname" placeholder="例如 AT+VERSION?">
+        <label>内容</label>
+        <input type="text" id="qdata" placeholder="ASCII 文本，或 HEX 如 AA 55 01">
+        <div class="row">
+          <select id="qenc" style="flex:1"><option value="ascii">ASCII</option><option value="hex">HEX</option></select>
+          <label class="chk" style="flex:1"><input type="checkbox" id="qcrlf" checked> 追加 CRLF</label>
+        </div>
+        <div class="row">
+          <button class="primary" id="qsave" style="flex:1">保存</button>
+          <button id="qcancel" style="flex:1">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" id="paneSeq">
+      <div id="slist"></div>
+      <button id="sadd" style="width:100%">+ 添加步骤（选快捷指令）</button>
+      <div class="seqctl">
+        <div class="row">
+          <label>循环</label>
+          <input type="number" id="sloop" value="1" min="0" style="width:60px" title="0 = 无限循环">
+          <label>轮间隔</label>
+          <input type="number" id="sgap" value="500" min="0" step="100" style="width:66px">ms
+        </div>
+        <div class="row">
+          <button class="primary" id="sstart" style="flex:1">开始</button>
+          <button class="danger" id="sstop" style="flex:1" disabled>停止</button>
+        </div>
+        <div class="hint" id="sstatus" style="padding-bottom:6px"></div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function(){
+  // ------------------------------------------------------------ themes
+  var THEMES = {
+    github:  {bg:'#0d1117',panel:'#161b22',panel2:'#1c232c',line:'#2a323d',fg:'#e6edf3',dim:'#8b949e',rx:'#58a6ff',tx:'#d29922',ok:'#3fb950',bad:'#f85149',accent:'#388bfd'},
+    solarized:{bg:'#002b36',panel:'#073642',panel2:'#0a4552',line:'#12505f',fg:'#eee8d5',dim:'#93a1a1',rx:'#268bd2',tx:'#b58900',ok:'#859900',bad:'#dc322f',accent:'#2aa198'},
+    'solarized-light':{bg:'#fdf6e3',panel:'#eee8d5',panel2:'#e6dfc8',line:'#d3cbb0',fg:'#073642',dim:'#586e75',rx:'#1d6fa5',tx:'#95670a',ok:'#5c7a00',bad:'#b3261e',accent:'#1d6fa5'},
+    dracula: {bg:'#21222c',panel:'#282a36',panel2:'#343746',line:'#44475a',fg:'#f8f8f2',dim:'#a4a9c0',rx:'#8be9fd',tx:'#ffb86c',ok:'#50fa7b',bad:'#ff5555',accent:'#bd93f9'},
+    nord:    {bg:'#242933',panel:'#2e3440',panel2:'#3b4252',line:'#4c566a',fg:'#eceff4',dim:'#a3aebf',rx:'#88c0d0',tx:'#ebcb8b',ok:'#a3be8c',bad:'#bf616a',accent:'#81a1c1'},
+    gruvbox: {bg:'#1d2021',panel:'#282828',panel2:'#32302f',line:'#504945',fg:'#ebdbb2',dim:'#a89984',rx:'#83a598',tx:'#fabd2f',ok:'#b8bb26',bad:'#fb4934',accent:'#d3869b'},
+    tango:   {bg:'#111111',panel:'#1f1f1f',panel2:'#2b2b2b',line:'#3f3f3f',fg:'#eeeeec',dim:'#a5a5a5',rx:'#729fcf',tx:'#e9b96e',ok:'#8ae234',bad:'#ef2929',accent:'#729fcf'},
+    monokai: {bg:'#1e1f1c',panel:'#272822',panel2:'#31322b',line:'#49483e',fg:'#f8f8f2',dim:'#a6a68f',rx:'#66d9ef',tx:'#e6db74',ok:'#a6e22e',bad:'#f92672',accent:'#ae81ff'},
+    contrast:{bg:'#000000',panel:'#000000',panel2:'#101010',line:'#5a5a5a',fg:'#ffffff',dim:'#c8c8c8',rx:'#00d4ff',tx:'#ffd400',ok:'#00ff6a',bad:'#ff3b3b',accent:'#00a2ff'}
+  };
+  function applyTheme(name){
+    var t = THEMES[name] || THEMES.github;
+    for (var k in t) document.documentElement.style.setProperty('--' + k, t[k]);
+    localStorage.setItem('sh.theme', name);
+    document.getElementById('theme').value = name;
+  }
+  var qsTheme = null;
+  try { qsTheme = new URLSearchParams(location.search).get('theme'); } catch(e){}
+  var savedTheme = qsTheme || localStorage.getItem('sh.theme') || 'github';
+  applyTheme(savedTheme);
+  document.getElementById('theme').onchange = function(){ applyTheme(this.value); };
+
+  // ------------------------------------------------------------ helpers
+  var logEl = document.getElementById('log');
+  var emptyEl = document.getElementById('empty');
+  var paused = false, autoScroll = true, showTs = true;
+  var chunks = [], MAX = 4000;
+  var rxTotal = 0, txTotal = 0, frames = 0;
+
+  function pad(n,w){ n=String(n); while(n.length<w) n='0'+n; return n; }
+  function nowStr(){ var d=new Date();
+    return pad(d.getHours(),2)+':'+pad(d.getMinutes(),2)+':'+pad(d.getSeconds(),2)+'.'+pad(d.getMilliseconds(),3); }
+  function toHex(bytes){ var o=[]; for(var i=0;i<bytes.length;i++){ var h=bytes[i].toString(16).toUpperCase(); o.push(h.length<2?'0'+h:h);} return o.join(' '); }
+  function toAscii(bytes){ var s=''; for(var i=0;i<bytes.length;i++){ var b=bytes[i];
+      if(b===13) continue; if(b===10){s+='\n';continue;} if(b===9){s+='\t';continue;}
+      if(b>=32&&b<127) s+=String.fromCharCode(b); else s+='.'; } return s; }
+  function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  var qsView = null;
+  try { qsView = new URLSearchParams(location.search).get('view'); } catch(e){}
+  var viewMode = qsView || localStorage.getItem('sh.view') || 'detail';
+
+  function ensureStream(){
+    var pre = document.getElementById('stream');
+    if (!pre){
+      logEl.innerHTML = '';
+      pre = document.createElement('pre');
+      pre.id = 'stream'; pre.className = 'stream';
+      logEl.appendChild(pre);
+    }
+    return pre;
+  }
+
+  function appendCompact(rec){
+    var pre = ensureStream();
+    if (viewMode === 'ts'){
+      var ts = document.createElement('span');
+      ts.className = 'ts';
+      ts.textContent = '[' + rec.t + '] ';
+      pre.appendChild(ts);
+    }
+    var sp = document.createElement('span');
+    sp.className = 'seg ' + rec.dir + (rec.hist ? ' hist' : '');
+    sp.textContent = document.body.classList.contains('mode-hex') ? toHex(rec.bytes) : toAscii(rec.bytes);
+    pre.appendChild(sp);
+  }
+
+  function rebuild(){
+    logEl.innerHTML = '';
+    if (!chunks.length){
+      var d = document.createElement('div');
+      d.className = 'empty'; d.textContent = '等待串口数据 …';
+      logEl.appendChild(d); emptyEl = d;
+      return;
+    }
+    if (viewMode === 'detail'){
+      var f = document.createDocumentFragment();
+      for (var i = 0; i < chunks.length; i++) f.appendChild(render(chunks[i]));
+      logEl.appendChild(f);
+    } else {
+      ensureStream();
+      for (var k = 0; k < chunks.length; k++) appendCompact(chunks[k]);
+    }
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function setView(m){
+    viewMode = m;
+    try { localStorage.setItem('sh.view', m); } catch(e){}
+    document.body.classList.remove('view-detail','view-ts','view-plain');
+    document.body.classList.add('view-' + m);
+    var sel = document.getElementById('view');
+    if (sel) sel.value = m;
+    rebuild();
+  }
+
+  function addChunk(dir, bytes, isHist){
+    var rec = {dir:dir, t:nowStr(), bytes:bytes, hist:!!isHist};
+    chunks.push(rec); frames++;
+    if (chunks.length > MAX) chunks.shift();
+    if (dir==='rx') rxTotal += bytes.length; else txTotal += bytes.length;
+    updateStats();
+    if (paused) return;
+    var nearBottom = (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 80;
+    if (emptyEl && emptyEl.parentNode) emptyEl.parentNode.removeChild(emptyEl);
+    if (viewMode === 'detail'){
+      var el = render(rec);
+      if (!matches(bytes)) el.style.display='none';
+      logEl.appendChild(el);
+      while (logEl.childElementCount > MAX) logEl.removeChild(logEl.firstElementChild);
+    } else {
+      appendCompact(rec);
+      var pre = document.getElementById('stream');
+      while (pre && pre.childElementCount > MAX * 3) pre.removeChild(pre.firstElementChild);
+    }
+    if (autoScroll && nearBottom) logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function matches(bytes){
+    var f = document.getElementById('filter').value.trim().toLowerCase();
+    if (!f) return true;
+    return toAscii(bytes).toLowerCase().indexOf(f)>=0 || toHex(bytes).toLowerCase().indexOf(f)>=0;
+  }
+
+  function render(rec){
+    var el = document.createElement('div');
+    el.className = 'chunk ' + rec.dir + (rec.hist?' hist':'');
+    var head = document.createElement('div');
+    head.className = 'chead';
+    head.innerHTML = '<span class="tag '+rec.dir+'">'+rec.dir.toUpperCase()+'</span>' +
+                     '<span class="time">'+(rec.hist?'历史':(showTs?rec.t:''))+'</span>' +
+                     '<span class="len">'+rec.bytes.length+' B</span>';
+    var a = document.createElement('pre'); a.className='ascii'; a.textContent = toAscii(rec.bytes);
+    var h = document.createElement('pre'); h.className='hex'; h.textContent = toHex(rec.bytes);
+    el.appendChild(head); el.appendChild(a); el.appendChild(h);
+    return el;
+  }
+
+  function updateStats(){
+    document.getElementById('rx').textContent = rxTotal;
+    document.getElementById('tx').textContent = txTotal;
+    document.getElementById('frames').textContent = frames;
+  }
+
+  // ------------------------------------------------------------ SSE
+  var es = null;
+  function connect(){
+    if (es) try { es.close(); } catch(e){}
+    es = new EventSource('/api/stream');
+    es.onopen = function(){ setConn(true); };
+    es.onerror = function(){ setConn(false); try{es.close();}catch(e){} setTimeout(connect,1500); };
+    es.onmessage = function(ev){ consume(ev,'rx',false); };
+    es.addEventListener('hist', function(ev){ consume(ev,'rx',true); });
+    es.addEventListener('tx', function(ev){ consume(ev,'tx',false); });
+  }
+  function consume(ev, dir, isHist){
+    if (!ev.data) return;
+    var bin = atob(ev.data), bytes = new Uint8Array(bin.length);
+    for (var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    addChunk(dir, bytes, isHist);
+  }
+  function setConn(ok){
+    var el = document.getElementById('conn');
+    el.textContent = ok ? 'live' : 'reconnecting';
+    el.className = 'pill ' + (ok?'ok':'bad');
+  }
+  function poll(){
+    fetch('/api/status').then(function(r){return r.json();}).then(function(j){
+      document.getElementById('serial').textContent = j.serial || 'serial';
+      document.getElementById('viewers').textContent = j.viewers;
+      var c = document.getElementById('conn');
+      if (!j.upstream){ c.textContent='hub down'; c.className='pill bad'; }
+    }).catch(function(){});
+  }
+  setInterval(poll, 3000); poll();
+
+  // ------------------------------------------------------------ toolbar
+  document.getElementById('pause').onclick = function(){
+    paused = !paused; this.textContent = paused?'继续':'暂停'; this.classList.toggle('on',paused);
+  };
+  document.getElementById('clear').onclick = function(){
+    chunks=[]; logEl.innerHTML=''; frames=0; updateStats();
+    var d=document.createElement('div'); d.className='empty'; d.textContent='已清空'; logEl.appendChild(d);
+  };
+  document.getElementById('save').onclick = function(){
+    var lines = chunks.map(function(c){
+      return '['+c.t+'] '+c.dir.toUpperCase()+' '+c.bytes.length+'B\n  HEX  : '+toHex(c.bytes)+'\n  ASCII: '+toAscii(c.bytes);
+    });
+    var blob = new Blob([lines.join('\n\n')], {type:'text/plain;charset=utf-8'});
+    var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download='serialhub-'+new Date().toISOString().replace(/[:.]/g,'-')+'.txt'; a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
+  };
+  document.getElementById('ts').onchange = function(){
+    showTs = this.checked;
+    var ts = logEl.querySelectorAll('.time');
+    for (var i=0;i<ts.length;i++) ts[i].style.display = showTs?'':'none';
+  };
+  document.getElementById('auto').onchange = function(){ autoScroll = this.checked; };
+  document.getElementById('filter').oninput = function(){
+    var f=this.value.trim().toLowerCase();
+    var nodes=logEl.querySelectorAll('.chunk');
+    for(var i=0;i<nodes.length;i++){
+      var rec=chunks[i]; if(!rec) continue;
+      var hit=!f || toAscii(rec.bytes).toLowerCase().indexOf(f)>=0 || toHex(rec.bytes).toLowerCase().indexOf(f)>=0;
+      nodes[i].style.display = hit?'':'none';
+    }
+  };
+  var modeBtns = document.querySelectorAll('#mode button');
+  for (var i=0;i<modeBtns.length;i++){
+    modeBtns[i].onclick = function(){
+      for(var k=0;k<modeBtns.length;k++) modeBtns[k].classList.remove('on');
+      this.classList.add('on');
+      document.body.classList.remove('mode-ascii','mode-hex','mode-both');
+      document.body.classList.add('mode-' + this.dataset.m);
+      if (viewMode !== 'detail') rebuild();
+    };
+  }
+
+  // ------------------------------------------------------------ sending
+  function payloadBytes(text, enc, crlf){
+    var s = text || '';
+    if (enc === 'ascii'){
+      if (crlf) s += '\r\n';
+      var arr=[]; for(var i=0;i<s.length;i++) arr.push(s.charCodeAt(i)&0xff); return arr;
+    }
+    var hex = s.replace(/[^0-9a-fA-F]/g,'');
+    if (hex.length % 2) hex = hex.substr(0, hex.length-1);
+    var out=[]; for(var k=0;k<hex.length;k+=2) out.push(parseInt(hex.substr(k,2),16));
+    if (crlf) out.push(13,10);
+    return out;
+  }
+
+  function postSend(text, enc, crlf, cb){
+    var wire = text;
+    if (crlf){
+      if (enc === 'ascii') wire = text + '\r\n';
+      else wire = (text ? text + ' ' : '') + '0D 0A';
+    }
+    fetch('/api/send', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({data: wire, encoding: enc})
+    }).then(function(r){return r.json();}).then(function(j){
+      if (!j.ok){ toast('发送失败：hub 未连接'); if(cb) cb(false); return; }
+      // TX 由服务端回声给所有浏览器（含本页），这里不再本地回显，避免重复
+      if (cb) cb(true);
+    }).catch(function(){ toast('发送失败'); if(cb) cb(false); });
+  }
+
+  var hintTimer=null;
+  function toast(msg){
+    var h=document.getElementById('hint'); h.textContent=msg;
+    clearTimeout(hintTimer); hintTimer=setTimeout(function(){h.textContent='';},2500);
+  }
+
+  document.getElementById('send').onclick = function(){
+    var box=document.getElementById('sendbox');
+    if (!box.value) return;
+    postSend(box.value, document.getElementById('enc').value, document.getElementById('crlf').checked, function(ok){
+      if (ok) box.value='';
+    });
+  };
+  document.getElementById('sendbox').addEventListener('keydown', function(e){
+    if (e.key==='Enter'){ e.preventDefault(); document.getElementById('send').click(); }
+  });
+
+  // manual repeat
+  var repTimer=null;
+  document.getElementById('repeat').onchange = function(){
+    var on=this.checked;
+    if (repTimer){ clearInterval(repTimer); repTimer=null; }
+    if (on){
+      var ms=Math.max(50, parseInt(document.getElementById('repms').value,10)||1000);
+      repTimer=setInterval(function(){
+        var box=document.getElementById('sendbox');
+        if (!box.value) return;
+        postSend(box.value, document.getElementById('enc').value, document.getElementById('crlf').checked, null);
+      }, ms);
+      toast('循环发送中：'+ms+'ms');
+    } else { toast('循环已停止'); }
+  };
+
+  // ------------------------------------------------------------ quick commands
+  var DEFAULT_QUICK = [
+    {id:'q1', name:'AT',            data:'AT',                enc:'ascii', crlf:true},
+    {id:'q2', name:'AT+VERSION?',   data:'AT+VERSION?',       enc:'ascii', crlf:true},
+    {id:'q3', name:'回车',           data:'',                  enc:'ascii', crlf:true},
+    {id:'q4', name:'Ctrl+C',        data:'\u0003',            enc:'ascii', crlf:false},
+    {id:'q5', name:'HEX 测试帧',     data:'AA 55 01 00 FF',    enc:'hex',   crlf:false}
+  ];
+  var quick = [];
+  try { quick = JSON.parse(localStorage.getItem('sh.quick')||'null') || DEFAULT_QUICK.slice(); }
+  catch(e){ quick = DEFAULT_QUICK.slice(); }
+  if (!quick.length) quick = DEFAULT_QUICK.slice();
+
+  function saveQuick(){ localStorage.setItem('sh.quick', JSON.stringify(quick)); }
+
+  function qPreview(c){
+    var s = c.data || '';
+    if (c.enc==='hex') return 'HEX  ' + s;
+    return 'ASCII ' + JSON.stringify(s) + (c.crlf?' +CRLF':'');
+  }
+
+  function renderQuick(){
+    var box = document.getElementById('qlist');
+    box.innerHTML = '';
+    if (!quick.length){
+      var d=document.createElement('div'); d.className='empty'; d.textContent='还没有快捷指令'; box.appendChild(d); return;
+    }
+    quick.forEach(function(c, idx){
+      var el=document.createElement('div'); el.className='qitem';
+      el.innerHTML =
+        '<div class="qhead"><span class="qname">'+esc(c.name||'(未命名)')+'</span></div>'+
+        '<div class="qdata">'+esc(qPreview(c))+'</div>'+
+        '<div class="qbtns">'+
+          '<button data-act="send">发送</button>'+
+          '<button data-act="seq">加入序列</button>'+
+          '<button data-act="edit">编辑</button>'+
+          '<button data-act="del">删除</button>'+
+        '</div>';
+      el.querySelector('[data-act=send]').onclick = function(){
+        postSend(c.data, c.enc, c.crlf, function(ok){ if(ok) toast('已发送：'+c.name); });
+      };
+      el.querySelector('[data-act=seq]').onclick = function(){
+        seq.steps.push({id:'s'+Date.now()+Math.random().toString(16).slice(2,6), name:c.name, data:c.data, enc:c.enc, crlf:c.crlf, delay:300});
+        saveSeq(); renderSeq(); switchTab('seq'); toast('已加入序列');
+      };
+      el.querySelector('[data-act=edit]').onclick = function(){ openForm(idx); };
+      el.querySelector('[data-act=del]').onclick = function(){
+        if (!confirm('删除快捷指令「'+(c.name||'')+'」？')) return;
+        quick.splice(idx,1); saveQuick(); renderQuick();
+      };
+      box.appendChild(el);
+    });
+  }
+
+  var editIndex = -1;
+  function openForm(idx){
+    editIndex = idx;
+    var f = document.getElementById('qform');
+    f.style.display='block';
+    if (idx>=0){
+      var c=quick[idx];
+      document.getElementById('qname').value=c.name;
+      document.getElementById('qdata').value=c.data;
+      document.getElementById('qenc').value=c.enc;
+      document.getElementById('qcrlf').checked=!!c.crlf;
+    } else {
+      document.getElementById('qname').value='';
+      document.getElementById('qdata').value='';
+      document.getElementById('qenc').value='ascii';
+      document.getElementById('qcrlf').checked=true;
+    }
+    document.getElementById('qname').focus();
+  }
+  document.getElementById('qadd').onclick = function(){ openForm(-1); };
+  document.getElementById('qcancel').onclick = function(){ document.getElementById('qform').style.display='none'; };
+  document.getElementById('qsave').onclick = function(){
+    var name=document.getElementById('qname').value.trim();
+    var data=document.getElementById('qdata').value;
+    if (!name) { toast('请填写名称'); return; }
+    var obj={name:name, data:data, enc:document.getElementById('qenc').value, crlf:document.getElementById('qcrlf').checked};
+    if (editIndex>=0){ obj.id = quick[editIndex].id; quick[editIndex]=obj; }
+    else { obj.id='q'+Date.now(); quick.push(obj); }
+    saveQuick(); renderQuick();
+    document.getElementById('qform').style.display='none';
+    toast('已保存');
+  };
+
+  // ------------------------------------------------------------ sequence
+  var seq = {steps:[], loop:1, gap:500};
+  try {
+    var s = JSON.parse(localStorage.getItem('sh.seq')||'null');
+    if (s && s.steps) seq = s;
+  } catch(e){}
+  function saveSeq(){ localStorage.setItem('sh.seq', JSON.stringify(seq)); }
+
+  function renderSeq(){
+    var box=document.getElementById('slist');
+    box.innerHTML='';
+    if (!seq.steps.length){
+      var d=document.createElement('div'); d.className='empty'; d.textContent='还没有步骤\n先从「快捷指令」点「加入序列」';
+      box.appendChild(d);
+    }
+    seq.steps.forEach(function(st, idx){
+      var el=document.createElement('div'); el.className='step';
+      el.innerHTML =
+        '<span class="idx">'+(idx+1)+'</span>'+
+        '<span class="nm" title="'+esc(st.name)+'">'+esc(st.name||'(步骤)')+'</span>'+
+        '<input type="number" min="0" step="50" value="'+(st.delay||0)+'" title="该步发送后等待(ms)">'+
+        '<button class="mini" data-a="up">↑</button>'+
+        '<button class="mini" data-a="down">↓</button>'+
+        '<button class="mini" data-a="del">✕</button>';
+      el.querySelector('input').onchange = function(){ st.delay = Math.max(0, parseInt(this.value,10)||0); saveSeq(); };
+      el.querySelector('[data-a=up]').onclick = function(){
+        if (idx>0){ var t=seq.steps[idx-1]; seq.steps[idx-1]=st; seq.steps[idx]=t; saveSeq(); renderSeq(); }
+      };
+      el.querySelector('[data-a=down]').onclick = function(){
+        if (idx<seq.steps.length-1){ var t=seq.steps[idx+1]; seq.steps[idx+1]=st; seq.steps[idx]=t; saveSeq(); renderSeq(); }
+      };
+      el.querySelector('[data-a=del]').onclick = function(){ seq.steps.splice(idx,1); saveSeq(); renderSeq(); };
+      box.appendChild(el);
+    });
+    document.getElementById('sloop').value = seq.loop;
+    document.getElementById('sgap').value = seq.gap;
+  }
+
+  document.getElementById('sadd').onclick = function(){
+    if (!quick.length){ toast('先添加快捷指令'); return; }
+    var names = quick.map(function(c,i){ return (i+1)+'. '+(c.name||''); }).join('\n');
+    var pick = prompt('添加哪个快捷指令到序列？输入序号：\n' + names);
+    if (!pick) return;
+    var idx = parseInt(pick,10)-1;
+    if (isNaN(idx) || idx<0 || idx>=quick.length) { toast('序号无效'); return; }
+    var c = quick[idx];
+    seq.steps.push({id:'s'+Date.now(), name:c.name, data:c.data, enc:c.enc, crlf:c.crlf, delay:300});
+    saveSeq(); renderSeq();
+  };
+  document.getElementById('sloop').onchange = function(){ seq.loop = Math.max(0, parseInt(this.value,10)||0); saveSeq(); };
+  document.getElementById('sgap').onchange = function(){ seq.gap = Math.max(0, parseInt(this.value,10)||0); saveSeq(); };
+
+  var seqTimer=null, seqRunning=false, seqIdx=0, seqLeft=0, seqTotal=0;
+  function seqStatus(msg){ document.getElementById('sstatus').textContent = msg; }
+  function markActive(i){
+    var nodes=document.querySelectorAll('#slist .step');
+    for (var k=0;k<nodes.length;k++) nodes[k].classList.toggle('active', k===i);
+  }
+  function startSeq(){
+    if (seqRunning) return;
+    if (!seq.steps.length){ toast('序列为空'); return; }
+    seq.loop = Math.max(0, parseInt(document.getElementById('sloop').value,10)||0);
+    seq.gap = Math.max(0, parseInt(document.getElementById('sgap').value,10)||0);
+    saveSeq();
+    seqRunning=true; seqIdx=0; seqTotal=0;
+    seqLeft = seq.loop>0 ? seq.loop : Infinity;
+    document.getElementById('sstart').disabled=true;
+    document.getElementById('sstop').disabled=false;
+    stepSeq();
+  }
+  function stepSeq(){
+    if (!seqRunning) return;
+    if (seqIdx >= seq.steps.length){
+      seqLeft--;
+      seqIdx=0;
+      if (seqLeft <= 0){ stopSeq('序列完成'); return; }
+      seqTimer = setTimeout(stepSeq, seq.gap);
+      return;
+    }
+    var st = seq.steps[seqIdx];
+    postSend(st.data, st.enc, st.crlf, null);
+    seqTotal++;
+    markActive(seqIdx);
+    seqStatus('第 '+(seqIdx+1)+'/'+seq.steps.length+' 步 · 已发 '+seqTotal+' 条' +
+              (seq.loop>0 ? ' · 剩余 '+seqLeft+' 轮' : ' · 无限循环'));
+    seqIdx++;
+    seqTimer = setTimeout(stepSeq, Math.max(0, st.delay||0));
+  }
+  function stopSeq(msg){
+    seqRunning=false;
+    if (seqTimer){ clearTimeout(seqTimer); seqTimer=null; }
+    document.getElementById('sstart').disabled=false;
+    document.getElementById('sstop').disabled=true;
+    markActive(-1);
+    seqStatus(msg||'已停止');
+  }
+  document.getElementById('sstart').onclick = startSeq;
+  document.getElementById('sstop').onclick = function(){ stopSeq('已停止'); };
+
+  // ------------------------------------------------------------ tabs
+  function switchTab(which){
+    var isQuick = which==='quick';
+    document.getElementById('tabQuick').classList.toggle('on', isQuick);
+    document.getElementById('tabSeq').classList.toggle('on', !isQuick);
+    document.getElementById('paneQuick').classList.toggle('on', isQuick);
+    document.getElementById('paneSeq').classList.toggle('on', !isQuick);
+  }
+  document.getElementById('tabQuick').onclick = function(){ switchTab('quick'); };
+  document.getElementById('tabSeq').onclick = function(){ switchTab('seq'); };
+
+  document.getElementById('view').onchange = function(){ setView(this.value); };
+  renderQuick(); renderSeq(); setView(viewMode); connect();
+})();
+</script>
+</body>
+</html>

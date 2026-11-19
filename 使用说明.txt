@@ -1,0 +1,53 @@
+SerialHub 串口网络代理 —— 使用说明
+=====================================
+
+一、这是什么
+------------
+把本机的一个串口（COM 口）通过局域网共享出去：
+  * 本机独占打开串口，其他程序打不开（停止代理后立刻释放）；
+  * 其他电脑 / 服务器可以通过 TCP 2101 读写这个串口；
+  * 自带浏览器监控页 http://<本机IP>:8080/，可直接看数据、发指令。
+
+二、绿色版怎么用（免安装）
+--------------------------
+1. 把整个文件夹解压到任意位置（例如 D:\Tools\SerialHub），路径不要有中文以外的特殊字符即可。
+2. 双击 SerialHub.exe。
+3. 选择串口和波特率，点「启动代理」。
+4. 状态变绿后，本机或同事的浏览器打开：  http://<本机IP>:8080/
+5. 用完点「停止代理」，串口立刻释放，本地串口软件可以正常使用。
+
+如果从别的电脑访问不了 8080/2101：
+  * 确认 Windows 防火墙放行（绿色版首次使用可以手动执行一次，需管理员）：
+      netsh advfirewall firewall add rule name="SerialHub TCP 2101" dir=in action=allow protocol=TCP localport=2101
+      netsh advfirewall firewall add rule name="SerialHub Web TCP 8080" dir=in action=allow protocol=TCP localport=8080
+  * 确认两台电脑在同一网段、能 ping 通。
+
+三、客户端怎么连
+----------------
+  * 浏览器（推荐）：http://<本机IP>:8080/    零安装，可看可发
+  * Linux：  socat pty,link=/dev/ttyHUB,raw,echo=0 tcp:<本机IP>:2101
+  * 任意系统：nc <本机IP> 2101       或用自己的程序连 TCP 2101
+  * Windows 老程序：需要虚拟串口时，装 com0com，再用 clients\serial-bridge.ps1 桥接
+
+四、开机自启（可选）
+--------------------
+  * 面板里不需要设置；如需"开机常驻"，在本目录用管理员 PowerShell 执行：
+        .\serialhub.ps1 autostart on
+    取消： .\serialhub.ps1 autostart off
+
+五、常见问题
+------------
+  * 启动失败、提示端口被占用：串口正被其他程序（串口助手/Tabby/Vivado）打开，先关掉。
+  * 能收不能发：板卡没接 CTS；把 ini 里的 flow 保持 none（默认）。
+  * 配置在 etc\serialhub.ini，改完在面板里停止再启动即可。
+  * 日志在 logs\ 目录。
+
+六、目录说明
+------------
+  SerialHub.exe      控制面板（双击运行）
+  bin\               串口引擎 hub4com.exe 与监控网关 serialweb.exe
+  web\index.html     监控页面（可自行改样式）
+  etc\serialhub.ini  配置文件（面板会自动写回）
+  clients\           Windows 命令行工具（监视 / 虚拟串口桥接）
+  docs\              截图
+  logs\              运行日志

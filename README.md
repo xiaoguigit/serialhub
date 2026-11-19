@@ -1,0 +1,342 @@
+﻿# SerialHub —— 串口网络代理 + 浏览器监控（Windows）
+
+把本机串口（默认 `COM1`）**独占打开**，通过 TCP 提供给局域网内的其他电脑 / 服务器：
+任何客户端都能**实时收到串口数据**，也能**向串口写数据**；数据在串口和所有客户端之间双向广播。
+另外自带一个**浏览器监控页**，本机或任何一台客户机打开网址就能看收发数据、直接发包。
+
+![浏览器监控](docs/monitor.png)
+
+```
+                        ┌──────────────── 本机 172.16.12.107 ────────────────┐
+  浏览器（任意设备）──────┤  :8080  serialweb ──┐                              │
+  Linux 服务器 ──────────┤  :2101  hub4com ◄───┴──► COM1（独占）──► 板卡/设备    │
+  Windows PC ───────────┤                                                    │
+                        └────────────────────────────────────────────────────┘
+```
+
+---
+
+---
+
+## 快速开始（控制面板，推荐）
+
+双击桌面 **SerialHub 串口代理**（或 `C:\serialhub\SerialHub.exe`）：
+
+![控制面板](docs/control-panel-running.png)
+
+1. **串口 / 波特率**：下拉选择（可手输），数据位/校验/停止位/流控同页可选；
+   点「刷新」重新扫描当前可用串口。
+2. **启动代理**：立即独占打开串口，并同时起监控页；按钮变灰、状态显示
+   `运行中 · PID · 客户端 N`，下面给出 `TCP: <本机IP>:2101` 和 `WEB: http://<本机IP>:8080/`。
+3. **停止代理**：立刻结束两个进程并**释放 COM 口**，本地串口助手 / SecureCRT / Vivado 马上就能打开。
+4. 关闭窗口时如果代理还在跑，会询问一次，选「是」则停止并释放。
+
+下方「监视」区分两个页签：
+
+- **串口数据**：面板自己作为一条客户端连上本地 hub，把串口收发实时打在窗口里（纯文本，可勾 HEX、可清空），
+  不需要开浏览器也能看数据；
+- **运行日志**：hub4com 的连接/断开、错误等诊断信息（已过滤掉客户端正常断开产生的 `ERROR 64` 噪声）。
+
+![面板的串口数据页签](docs/panel-data.png)
+
+设置会写回 `etc\serialhub.ini`，下次打开自动带出。
+
+命令行等价物（可做快捷方式）：
+
+```bat
+C:\serialhub\SerialHub.exe                 :: 打开面板
+C:\serialhub\SerialHub.exe --start         :: 用上次的设置直接启动
+C:\serialhub\SerialHub.exe --start --port COM3 --baud 9600
+C:\serialhub\SerialHub.exe --stop          :: 立即停止并释放串口
+```
+
+> 出厂状态是**手动模式**：开机不自动启动，串口默认空闲。
+> 需要恢复"开机常驻"时执行 `.\serialhub.ps1 autostart on`，再关掉用 `autostart off`。
+
+---
+## 1. 方案选型（为什么是 hub4com）
+
+要求：Windows 原生、开源免费、独占串口、多客户端并发、广播分发、Linux/Windows 都能接。
+
+| 候选 | 结论 |
+|---|---|
+| **hub4com**（com0com 项目） | ✅ 采用。Windows 原生、GPL 开源、单 exe 无运行时依赖；`CreateFile(..., share=0)` **独占**打开串口；一个监听端口可挂多个槽位（多客户端）；`--route=All:All` 天然是**广播**语义 |
+| ser2net | ❌ 只支持 Linux |
+| socat | ❌ 无 Windows 官方支持；TCP 侧没有广播（`broadcast` 只对 UDP 有效） |
+| com2tcp | 是 hub4com 的 bat 包装，功能子集 |
+| Eltima / HW VSP / VSPE | ❌ 商业收费；HW VSP 单客户端 |
+| Tabby + MCP（D:\Ross） | ❌ 那是"AI Agent 通过 MCP 控制串口终端"，单会话，没有多客户端原始字节广播 |
+
+浏览器监控页 `serialweb` 是自己写的 200 行 C#（无第三方依赖，用系统自带 `csc.exe` 编译），
+因为现成方案里没有"跟着 hub4com 走、还能发数据"的页面。
+
+> 注意：hub4com 会**独占** `COM1`。若还想让 Tabby / 串口助手 / Vivado 打开 COM1，会失败。
+> 需要多程序共用时，用客户端侧的虚拟串口接进来（见 §5.3）。
+
+---
+
+## 2. 目录结构
+
+```
+C:\serialhub\
+├─ SerialHub.exe              ★ 控制面板（双击启动/停止，选串口和波特率）
+├─ ui\SerialHubUi.cs          面板源码（WinForms，系统自带 csc 编译）
+├─ bin\hub4com.exe            串口 HUB 引擎（com0com 2.1.0.0）
+├─ bin\serialweb.exe          浏览器监控网关（自编译，14 KB）
+├─ web\SerialWeb.cs           网关源码
+├─ web\index.html             监控页面（可直接改样式）
+├─ etc\serialhub.ini          ★ 配置文件（面板会自动写回）
+├─ serialhub.ps1              命令行控制脚本（安装/开机自启/日志）
+├─ clients\monitor.ps1        Windows 命令行监视（HEX+ASCII）
+├─ clients\serial-bridge.ps1  Windows：TCP → 本地 COM 口
+├─ tests\selftest.ps1         免硬件自检
+├─ docs\                      截图
+└─ logs\                      运行日志
+```
+
+---
+
+## 3. 日常操作
+
+```powershell
+cd C:\serialhub
+
+.\serialhub.ps1 status      # 进程 / 监听 / 已连客户端 / 串口参数 / 监控页
+.\serialhub.ps1 start       # 启动（两个服务）
+.\serialhub.ps1 stop        # 停止
+.\serialhub.ps1 restart     # 改完配置后重启
+.\serialhub.ps1 logs        # 跟踪串口日志（客户端连接/断开）
+.\serialhub.ps1 weblog      # 跟踪监控页日志
+.\serialhub.ps1 config      # 打印实际下发的命令行
+```
+
+- 默认是**手动模式**：不注册计划任务，开机不启动，串口空闲。日常直接用控制面板即可。
+- `install` / `autostart on` 会注册两个计划任务（`SerialHub` + `SerialWeb`，SYSTEM、开机启动、失败每分钟重启），
+  适合"这台机器就是串口服务器，必须一直在"的场景；`autostart off` 恢复手动模式。
+- `start/stop/restart/install/autostart` 需要管理员权限；本机 `EnableLUA=0`，脚本**静默自动提权**，不弹框。
+- `status` 不需要管理员。控制面板本身**不需要管理员**（普通用户即可开关串口）。
+- 防火墙：已放行入站 **TCP 2101**（串口）和 **TCP 8080**（监控页），与是否自启无关。
+
+---
+
+## 4. 可视化看数据的三种方式
+
+### 4.1 浏览器（推荐）
+
+```
+http://172.16.12.107:8080/
+```
+
+- 本机、同事的 Windows、Linux、平板、手机——只要有浏览器，**零安装**。
+- 打开即显示最近 8 KB 历史数据（灰色"历史"标记），随后实时追加。
+- ASCII / HEX / 双栏切换、时间戳、暂停、清空、过滤、保存日志。
+- 允许多个浏览器同时看（上限 20 个连接）。
+- **收发全广播**：任一浏览器发的数据，服务端会以 TX 事件回发给**所有**浏览器（含发送方自己），
+  所以 A 电脑在页面上发的指令，B 电脑的页面里会以橙色 `TX` 出现——多台机器可以互相看到谁发了什么。
+
+**配色主题**（右上角下拉，选择记在浏览器里；也可用网址参数直接指定，如 `?theme=dracula`）：
+
+| 主题 | 说明 |
+|---|---|
+| GitHub Dark | 默认，深灰底浅字 |
+| Solarized Dark / Light | 经典 Solarized 冷暖配色 |
+| Dracula / Nord / Gruvbox / Monokai | 主流终端配色 |
+| Tango (Linux) | Debian/Ubuntu 终端配色 |
+| 高对比度 | 纯黑底 + 高饱和，强光环境用 |
+
+![Solarized 主题](docs/monitor-solarized.png)
+
+**快捷指令**（右侧面板）：内置 `AT`、`AT+VERSION?`、`回车`、`Ctrl+C`、`HEX 测试帧` 五条，
+可新增/编辑/删除；每条记录 名称、内容、编码（ASCII/HEX）、是否追加 CRLF。
+点「发送」立即下发，点「加入序列」进入下文的序列。配置存在浏览器 localStorage，刷新不丢。
+
+**序列发送**：多步按顺序发，每步可设「该步发送后等待多少 ms」，并支持
+**循环 N 轮**（0 = 无限循环）与**轮间隔**；开始/停止、运行中高亮当前步、底部显示进度。
+典型用法：上电时序（拉 GPIO → 等 500ms → 发指令）、批量回归、周期性查询。
+
+> 只想让同一条指令循环发：底部输入框勾「循环」，填间隔 ms 即可。
+
+**显示方式**（工具栏「详细/简洁/纯文本」下拉，记在浏览器里，也可用 `?view=ts` 指定）：
+
+| 方式 | 效果 |
+|---|---|
+| 详细（分块） | 每段数据一个卡片：`RX/TX` 标签 + 时间戳 + 字节数 + ASCII + HEX |
+| 简洁（时间戳） | 连续文本流，每段前加 `[13:15:25.663]`，**没有** RX/TX 标签和字节数（类 SecureCRT） |
+| 纯文本 | 连续文本流，连时间戳也不显示，只有 ASCII |
+
+![简洁显示](docs/monitor-compact.png)
+
+![Nord 主题](docs/monitor-nord.png)
+
+### 4.2 本机 / Windows 命令行监视
+
+```powershell
+.\clients\monitor.ps1 -Server 172.16.12.107 -Port 2101 -Hex
+```
+
+### 4.3 现成终端软件（原始 TCP）
+
+PuTTY / SecureCRT / MobaXterm / Xshell 都可以，连接类型选 **Raw**，
+主机 `172.16.12.107`，端口 `2101`。Linux 下 `nc 172.16.12.107 2101` 也行。
+
+---
+
+## 5. 客户端接入（程序方式）
+
+### 5.1 Linux（推荐：socat 变成虚拟串口）
+
+```bash
+socat pty,link=/dev/ttyHUB,raw,echo=0 tcp:172.16.12.107:2101
+
+cat /dev/ttyHUB                         # 收
+printf 'AT+VERSION?\r\n' > /dev/ttyHUB   # 发
+```
+
+### 5.2 裸 TCP（任意系统）
+
+```python
+import socket
+s = socket.create_connection(("172.16.12.107", 2101))
+s.sendall(b"AT+VERSION?\r\n")
+print(s.recv(4096))
+```
+
+页面 API 也可以直接用：
+
+```bash
+curl http://172.16.12.107:8080/api/status
+curl -X POST http://172.16.12.107:8080/api/send \
+     -H "Content-Type: application/json" \
+     -d '{"data":"AT+VERSION?\r\n","encoding":"ascii"}'
+curl -N http://172.16.12.107:8080/api/stream      # SSE 原始流
+```
+
+### 5.3 Windows 上的老程序（串口助手 / SecureCRT / Vivado）
+
+需要在本机造一个虚拟串口：
+
+1. 装 [com0com](https://sourceforge.net/projects/com0com/)（免费），建一对 `COM7 <-> COM8`；
+2. 运行桥接：
+   ```powershell
+   .\clients\serial-bridge.ps1 -ComPort COM7 -Server 172.16.12.107 -Port 2101 -Baud 115200
+   ```
+3. 应用程序打开 `COM8`。
+
+---
+
+## 6. 配置（C:\serialhub\etc\serialhub.ini）
+
+```ini
+[serial]
+port=COM1
+baud=115200
+data=8
+parity=n           ; n/o/e/m/s
+stop=1
+flow=none          ; none=不等 CTS（推荐）；cts=硬件流控
+
+[net]
+tcp_port=2101
+max_clients=12     ; 并发槽位；本机监控页也占 1 个
+bind=0.0.0.0
+
+[web]
+enabled=1          ; 0 = 关闭浏览器监控
+port=8080
+
+[log]
+dir=C:\serialhub\logs
+rotate_mb=10
+keep=3
+trace=0            ; 1=逐字节记录到 logs\trace.log（事后分析，增长快）
+```
+
+改完执行 `.\serialhub.ps1 restart` 生效。
+
+> `flow=none` 是刻意默认的：hub4com 默认等 CTS 有效才写串口，很多调试板卡不接 CTS，
+> 会出现"能收不能发"。确认板卡真做硬件流控时才改 `cts`。
+
+---
+
+## 7. 协议与语义
+
+- **纯透明字节流**：无包头、无帧定界，收到什么就是串口上什么。
+- **广播**：串口收到的数据发给所有已连接客户端；任一客户端写入 → 写进串口并转发给其他客户端。
+- **所有客户端权限相同**（都可读写）。需要只读客户端时，可在 `Get-HubArgs` 里给指定槽位加 `--write-limit=0`。
+- **槽位数**：`max_clients` 决定并发，超出的连接会被立即断开（监控页占 1 个）。
+- **无鉴权、无 TLS**：只在可信内网使用，别把 2101/8080 映射到公网。
+
+---
+
+## 8. 故障排查
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| `status` 显示 hub4com NOT running | 看 `logs\hub4com.log` / `hub4com.err.log`；常见是 COM 口被别的程序占用 |
+| 客户端连上就断 | 槽位满（`max_clients`）或端口未监听：`netstat -ano \| findstr :2101` |
+| 能收不能发 | 板卡未接 CTS 而 `flow=cts`；改回 `flow=none` 后 `restart` |
+| 监控页打不开 | `status` 看 web 那一行；`logs\serialweb.log`；端口 8080 被占用 |
+| 监控页显示 hub down | 串口服务没起来，先修 2101 |
+| 收不到任何数据 | 波特率/数据位/校验不匹配；先看监控页是不是本来就没数据 |
+| 改了配置没生效 | 必须 `.\serialhub.ps1 restart` |
+| 日志大量 `Write lost TCP(n)` | **正常**：空闲槽位丢弃数据，每 10 秒统计一次；只要客户端能收到就不用管 |
+| 面板被任务管理器强杀后串口还占着 | 重新打开面板点「停止代理」，或执行 `SerialHub.exe --stop` |
+| 面板提示"已经在运行" | 单实例限制：已经有一个面板开着，切到那个窗口即可 |
+
+自检（会短暂抢占 COM1，先 `stop`）：
+
+```powershell
+.\serialhub.ps1 stop
+.\tests\selftest.ps1 -Mode serial
+.\serialhub.ps1 start
+```
+
+---
+
+## 9. 已验证（本机实测）
+
+| 项目 | 结果 |
+|---|---|
+| 3 客户端并发 + 互发广播 | 通过（超出槽位被拒绝） |
+| 断线重连 / 重新分配槽位 | 通过 |
+| COM1 独占（他进程 `Open()` 失败） | 通过 |
+| 局域网 `172.16.12.107:2101` 端到端收发 | 通过 |
+| 强杀 hub4com 后自愈 | 通过（约 9 秒） |
+| 浏览器监控页加载 / 历史回放 | 通过（截图见 `docs\monitor.png`） |
+| 浏览器发包 → 其他客户端收到 | 通过（`HELLO-FROM-WEB`） |
+| 其他客户端发包 → 浏览器实时显示（SSE） | 通过（`PING-FROM-RAW-CLIENT`） |
+| 面板「启动代理」按钮 | 通过（起 hub4com + serialweb，2101/8080 监听，COM1 被独占） |
+| 面板「停止代理」按钮 | 通过（两进程退出，2101/8080 关闭，**COM1 立即可被其他程序打开**） |
+| 面板关闭窗口时自动停止并释放 | 通过 |
+| 外部启动的代理能被面板识别 | 通过（显示 PID 与客户端数） |
+| 监控页快捷指令「发送」 | 通过（CDP 模拟点击，tx +4 = `AT`+CRLF） |
+| 监控页序列发送（2 步 × 2 轮） | 通过（tx +68，步骤间隔与轮间隔生效，状态显示"序列完成"） |
+| 快捷指令 / 序列持久化 | 通过（localStorage 中可读回） |
+| 多浏览器互见 TX | 通过（A 发送 → B 的 SSE 收到 `event: tx`，页面渲染 1 条 `TX`，无重复） |
+| 面板「串口数据」页签 | 通过（实时显示经过 hub 的数据，状态"已连接 · 实时显示收发"） |
+| 页面简洁/纯文本显示 | 通过（连续文本流，无标签与字节数；`?view=ts` 生效） |
+
+二进制：`hub4com.exe` 来自 SourceForge 官方 `hub4com-2.1.0.0-386.zip`（GPLv2），
+SHA256 `98A5FFD853FEE50FF9CC54B7B8C31AC271705C873843A6BA9026C3D0A69BDAAF`；
+`serialweb.exe` 由 `web\SerialWeb.cs` 用系统自带 csc 编译，可随时重编。
+
+> 尚未验证的是"串口线上真的来字节"——需要接上板卡后看监控页。
+
+---
+
+## 10. 卸载
+
+```powershell
+.\serialhub.ps1 uninstall                    # 停服务、删两个计划任务、删防火墙规则（文件保留）
+Remove-Item C:\serialhub -Recurse -Force     # 彻底清理
+```
+
+---
+
+## 11. 已知限制
+
+1. hub4com 是 2008-2014 年的项目（2.1.0.0 为最后版本），已锁定版本不再升级。
+2. 无鉴权 / 无 TLS；监控页也没有登录（内网使用）。
+3. 客户端槽位启动时固定，增减需改 `max_clients` 后 `restart`。
+4. 独占串口是有意行为，与任何其他串口软件互斥。
+5. 监控页每 3 秒轮询一次状态；SSE 断线会自动重连（页面显示 reconnecting）。

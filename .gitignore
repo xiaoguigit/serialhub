@@ -1,0 +1,16 @@
+# runtime state
+logs/
+dist/
+.setup/
+
+# build output (regenerate with build.ps1)
+/SerialHub.exe
+/bin/serialweb.exe
+/bin/hub4com.exe
+/bin/com2tcp.bat
+/bin/com2tcp-rfc2217.bat
+
+# os noise
+Thumbs.db
+desktop.ini
+*.tmp

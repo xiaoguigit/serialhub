@@ -1,0 +1,49 @@
+﻿#requires -Version 5.1
+<#
+    Build the portable (green) package:  dist\SerialHub-<version>-portable.zip
+    The zip contains a self-contained folder; unzip anywhere and run SerialHub.exe.
+#>
+param(
+    [string]$Version = '',
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSCommandPath
+if (-not $Version) {
+    $vf = Join-Path $Root 'VERSION'
+    $Version = if (Test-Path $vf) { (Get-Content $vf -Raw).Trim() } else { '0.0.0' }
+}
+
+if (-not $SkipBuild) { & (Join-Path $Root 'build.ps1') }   # build.ps1 throws on failure
+
+$dist = Join-Path $Root 'dist'
+$stage = Join-Path $dist "SerialHub-$Version"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+Copy-Item (Join-Path $Root 'SerialHub.exe') $stage -Force
+Copy-Item (Join-Path $Root 'VERSION') $stage -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $Root 'README.md') $stage -Force
+Copy-Item (Join-Path $Root 'serialhub.ps1') $stage -Force
+Copy-Item (Join-Path $Root '使用说明.txt') $stage -Force -ErrorAction SilentlyContinue
+
+foreach ($d in @('bin', 'web', 'clients', 'etc', 'docs')) {
+    $src = Join-Path $Root $d
+    if (Test-Path $src) {
+        Copy-Item $src (Join-Path $stage $d) -Recurse -Force
+    }
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'logs') | Out-Null
+
+# keep only what a user needs from bin (drop build leftovers)
+Get-ChildItem (Join-Path $stage 'bin') -File |
+    Where-Object { $_.Extension -notin '.exe', '.bat' } |
+    Remove-Item -Force
+
+$zip = Join-Path $dist "SerialHub-$Version-portable.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
+
+$size = [math]::Round((Get-Item $zip).Length / 1KB)
+Write-Host ("portable package: $zip  ({0:N0} KB, version {1})" -f $size, $Version) -ForegroundColor Green
