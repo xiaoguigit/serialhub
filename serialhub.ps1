@@ -191,6 +191,8 @@ function Rotate-Log {
 
 function Stop-Services {
     New-Item -ItemType File -Path $StopFlag -Force | Out-Null
+    $panel = Join-Path $Root 'SerialHub.exe'
+    if (Test-Path -LiteralPath $panel) { & $panel --stop | Out-Null }
     Get-HubProcess | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-WebProcess | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
@@ -203,32 +205,28 @@ function Stop-Services {
 function Start-Hub {
     param($Conf)
     New-Item -ItemType Directory -Force -Path $Conf.LogDir | Out-Null
-    if (Get-HubProcess) { Write-Host 'hub4com already running.'; return }
     Remove-Item -LiteralPath $StopFlag -Force -ErrorAction SilentlyContinue
-    Rotate-Log $Conf
-    $hargs = Get-HubArgs $Conf
-    Write-Host ("start: " + $Exe + " " + ($hargs -join ' '))
-    $p = Start-Process -FilePath $Exe -ArgumentList $hargs -WorkingDirectory $Root `
-        -RedirectStandardOutput $LogFile -RedirectStandardError $ErrFile -PassThru -WindowStyle Hidden
-    Start-Sleep -Milliseconds 1200
-    if ($p.HasExited) {
-        Write-Host "hub4com exited with $($p.ExitCode)" -ForegroundColor Red
-        if (Test-Path -LiteralPath $ErrFile) { Get-Content -LiteralPath $ErrFile -Tail 20 }
-        throw 'start failed'
+    $panel = Join-Path $Root 'SerialHub.exe'
+    if (-not (Test-Path -LiteralPath $panel)) { throw "missing $panel" }
+    # starts every [com*] profile: one hub4com + one serialweb each
+    # note: no -Wait here, PowerShell would wait for the whole process tree (hub4com never exits)
+    Start-Process -FilePath $panel -ArgumentList '--start' -WindowStyle Hidden | Out-Null
+    $deadline = (Get-Date).AddSeconds(15)
+    while (-not (Get-HubProcess) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    $hubs = @(Get-HubProcess)
+    if ($hubs.Count -gt 0) {
+        Write-Host ("running: hub4com pid " + (($hubs | ForEach-Object { $_.Id }) -join ', ')) -ForegroundColor Green
+        $webs = @(Get-WebProcess)
+        if ($webs.Count -gt 0) { Write-Host ("web gateways: " + (($webs | ForEach-Object { $_.Id }) -join ', ')) -ForegroundColor Green }
     }
-    Write-Host ("running, pid=" + $p.Id) -ForegroundColor Green
+    else {
+        Write-Host 'no hub4com started - check the port names and see logs\' -ForegroundColor Yellow
+    }
 }
 
 function Start-Web {
     param($Conf)
-    if ($Conf.WebEnabled -ne 1) { return }
-    if (Get-WebProcess) { return }
-    if (-not (Test-Path -LiteralPath $WebExe)) { Write-Host "web gateway missing: $WebExe" -ForegroundColor Yellow; return }
-    $wargs = Get-WebArgs $Conf
-    $p = Start-Process -FilePath $WebExe -ArgumentList $wargs -WorkingDirectory $Root -PassThru -WindowStyle Hidden
-    Start-Sleep -Milliseconds 800
-    if ($p.HasExited) { Write-Host "serialweb exited with $($p.ExitCode)" -ForegroundColor Yellow }
-    else { Write-Host ("web monitor: http://<this-host>:{0}/  pid={1}" -f $Conf.WebPort, $p.Id) -ForegroundColor Green }
+    # serialweb is started by SerialHub.exe --start (one per profile)
 }
 
 function Register-Service {
@@ -278,33 +276,36 @@ function Show-Status {
     elseif (Test-Path -LiteralPath $FlagFile) { Write-Host ("task     : {0} installed (details need an elevated shell)" -f $TaskName) }
     else { Write-Host 'task     : not installed' -ForegroundColor DarkYellow }
 
-    $p = Get-HubProcess
-    if ($p) { Write-Host ("process  : hub4com pid={0}" -f $p.Id) -ForegroundColor Green }
+    $hubs = @(Get-HubProcess)
+    $webs = @(Get-WebProcess)
+    if ($hubs.Count -gt 0) { Write-Host ("process  : hub4com x{0} (pid {1})" -f $hubs.Count, (($hubs | ForEach-Object { $_.Id }) -join ', ')) -ForegroundColor Green }
     else { Write-Host 'process  : hub4com NOT running' -ForegroundColor Yellow }
+    if ($webs.Count -gt 0) { Write-Host ("process  : serialweb x{0}" -f $webs.Count) -ForegroundColor Green }
 
-    $listen = Get-NetTCPConnection -LocalPort $Conf.TcpPort -State Listen -ErrorAction SilentlyContinue
-    if ($listen) {
-        Write-Host ("listen   : " + (($listen.LocalAddress | Select-Object -Unique) -join ',') + " port $($Conf.TcpPort)") -ForegroundColor Green
-        $conns = @(Get-NetTCPConnection -LocalPort $Conf.TcpPort -State Established -ErrorAction SilentlyContinue)
-        Write-Host ("clients  : {0} connected / {1} slots" -f $conns.Count, $Conf.MaxClients)
-        foreach ($c in $conns) { Write-Host ("           {0}:{1}" -f $c.RemoteAddress, $c.RemotePort) }
+    $ini = Get-Ini $IniPath
+    $secs = @($ini.Keys | Where-Object { $_ -like 'com*' } | Sort-Object)
+    if ($secs.Count -eq 0) { $secs = @('serial') }
+
+    Write-Host ''
+    Write-Host ('{0,-8} {1,-8} {2,7}  {3,-14} {4,-14} {5}' -f 'profile', 'port', 'baud', 'tcp', 'web', 'clients')
+    foreach ($sec in $secs) {
+        $s = $ini[$sec]
+        $port = if ($s['port'])      { $s['port'] }      else { $Conf.Port }
+        $baud = if ($s['baud'])      { $s['baud'] }      else { $Conf.Baud }
+        $tcp  = if ($s['tcp_port'])  { [int]$s['tcp_port'] }  else { $Conf.TcpPort }
+        $web  = if ($s['web_port'])  { [int]$s['web_port'] }  else { $Conf.WebPort }
+        $listen  = Get-NetTCPConnection -LocalPort $tcp -State Listen -ErrorAction SilentlyContinue
+        $conns   = @(Get-NetTCPConnection -LocalPort $tcp -State Established -ErrorAction SilentlyContinue)
+        $wlisten = if ($web -gt 0) { Get-NetTCPConnection -LocalPort $web -State Listen -ErrorAction SilentlyContinue } else { $null }
+        $tcpState = if ($listen) { "LISTEN/$tcp" } else { "down/$tcp" }
+        $webState = if ($web -le 0) { 'off' } elseif ($wlisten) { "up/$web" } else { "down/$web" }
+        $color = if ($listen) { 'Green' } else { 'DarkGray' }
+        Write-Host ('{0,-8} {1,-8} {2,7}  {3,-14} {4,-14} {5}' -f $sec, $port, $baud, $tcpState, $webState, $conns.Count) -ForegroundColor $color
     }
-    else { Write-Host "listen   : port $($Conf.TcpPort) NOT listening" -ForegroundColor Yellow }
-
-    Write-Host ("serial   : {0} {1} {2}{3}{4} flow={5}" -f $Conf.Port, $Conf.Baud, $Conf.Data, $Conf.Parity, $Conf.StopBits, $Conf.Flow)
-
-    if ($Conf.WebEnabled -eq 1) {
-        $wp = Get-WebProcess
-        $wlisten = Get-NetTCPConnection -LocalPort $Conf.WebPort -State Listen -ErrorAction SilentlyContinue
-        if ($wp -and $wlisten) { Write-Host ("web      : http://<this-host>:{0}/  pid={1}" -f $Conf.WebPort, $wp.Id) -ForegroundColor Green }
-        elseif ($wp) { Write-Host ("web      : process pid={0} but port {1} not listening" -f $wp.Id, $Conf.WebPort) -ForegroundColor Yellow }
-        else { Write-Host 'web      : serialweb NOT running' -ForegroundColor Yellow }
-    }
-    else { Write-Host 'web      : disabled' }
-
-    if (Test-Path -LiteralPath $LogFile) {
-        Write-Host '--- last log lines ---'
-        Get-Content -LiteralPath $LogFile -Tail 6
+    Write-Host ''
+    if (Test-Path -LiteralPath (Join-Path $Conf.LogDir 'hub4com-com1.log')) {
+        Write-Host '--- last lines (com1) ---'
+        Get-Content -LiteralPath (Join-Path $Conf.LogDir 'hub4com-com1.log') -Tail 5
     }
 }
 
@@ -413,17 +414,16 @@ switch ($Action) {
     }
 
     'run' {
-        # supervisor loop, executed by the SerialHub scheduled task
+        # supervisor loop, executed by the SerialHub scheduled task (all profiles)
         New-Item -ItemType Directory -Force -Path $Conf.LogDir | Out-Null
         Remove-Item -LiteralPath $StopFlag -Force -ErrorAction SilentlyContinue
-        $hargs = Get-HubArgs $Conf
+        $panel = Join-Path $Root 'SerialHub.exe'
         while (-not (Test-Path -LiteralPath $StopFlag)) {
-            Rotate-Log $Conf
-            $p = Start-Process -FilePath $Exe -ArgumentList $hargs -WorkingDirectory $Root `
-                -RedirectStandardOutput $LogFile -RedirectStandardError $ErrFile -PassThru -NoNewWindow
-            try { $p.WaitForExit() } catch { }
-            if (Test-Path -LiteralPath $StopFlag) { break }
-            Add-Content -LiteralPath $LogFile -Value ("[{0}] hub4com exited (code {1}), restart in 5s" -f (Get-Date -Format 's'), $p.ExitCode)
+            if (-not (Get-HubProcess)) {
+                Start-Process -FilePath $panel -ArgumentList '--start' -WindowStyle Hidden | Out-Null
+                Add-Content -LiteralPath (Join-Path $Conf.LogDir 'control.log') `
+                    -Value ("[{0}] supervisor started profiles" -f (Get-Date -Format 's'))
+            }
             Start-Sleep -Seconds 5
         }
     }

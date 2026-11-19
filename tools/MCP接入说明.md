@@ -1,4 +1,4 @@
-# SerialHub MCP 接入说明
+﻿# SerialHub MCP 接入说明
 
 > 这份文件随安装包一起发布（`tools\MCP接入说明.md`）。
 > 目标：让 **Claude Code / Codex / 其他支持 MCP 的 Agent** 能直接读写调试板卡的串口。
@@ -105,6 +105,31 @@ python3 /opt/serialhub/tools/install_mcp.py --host 172.16.12.107
 
 ---
 
+## 3.5 多个串口时怎么接
+
+调试机上一个端口一套管线（见主 README「多串口」一节）：`COM7 → 2101/8080`、`COM12 → 2102/8081`。
+MCP 的**一个 server 实例只绑定一个 TCP 端口**，所以：
+
+```bash
+# 板卡 A
+python3 install_mcp.py --host 172.16.12.107 --port 2101 --web 8080
+# 板卡 B（换名字，避免覆盖）
+claude mcp add serialhub_b -- python3 /opt/serialhub/tools/serialhub_mcp.py \
+    --host 172.16.12.107 --port 2102 --web 8081
+```
+
+两个 MCP 各自暴露 `serial_status/serial_read/serial_write/serial_expect`，
+Agent 会按名字（`serialhub` / `serialhub_b`）区分。
+
+`--check` 也可以对任意端口做自检：
+
+```bash
+python3 install_mcp.py --check --host 172.16.12.107 --port 2102 --web 8081
+```
+
+不想注册多个 MCP 时，用 `serialctl.py --port 2102` 在 Bash 里直接操作也可以。
+
+---
 ## 4. 手动注册（等价内容）
 
 **Claude Code（用户级）**

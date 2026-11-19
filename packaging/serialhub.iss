@@ -62,20 +62,22 @@ Name: "{group}\卸载 SerialHub";     Filename: "{uninstallexe}"
 Name: "{autodesktop}\SerialHub 串口代理"; Filename: "{app}\SerialHub.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-; firewall: remove legacy names first, then add canonical rules
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 2101"""; Flags: runhidden waituntilterminated; StatusMsg: "配置防火墙..."
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub Web TCP 8080"""; Flags: runhidden waituntilterminated
+; firewall: remove legacy names first, then add canonical rules (port ranges cover many serial ports)
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 2101-2200"""; Flags: runhidden waituntilterminated; StatusMsg: "配置防火墙..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 8080-8200"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 2101"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 8080"""; Flags: runhidden waituntilterminated
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""SerialHub TCP 2101"" dir=in action=allow protocol=TCP localport=2101 profile=any"; Flags: runhidden waituntilterminated; StatusMsg: "放行 TCP 2101..."
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""SerialHub TCP 8080"" dir=in action=allow protocol=TCP localport=8080 profile=any"; Flags: runhidden waituntilterminated; StatusMsg: "放行 TCP 8080..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub Web TCP 8080"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""SerialHub TCP 2101-2200"" dir=in action=allow protocol=TCP localport=2101-2200 profile=any"; Flags: runhidden waituntilterminated; StatusMsg: "放行 TCP 2101-2200（多串口）..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""SerialHub TCP 8080-8200"" dir=in action=allow protocol=TCP localport=8080-8200 profile=any"; Flags: runhidden waituntilterminated; StatusMsg: "放行 TCP 8080-8200（多串口网页）..."
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\serialhub.ps1"" autostart on"; Flags: runhidden waituntilterminated; Tasks: autostart; StatusMsg: "注册开机自启..."
 Filename: "{app}\SerialHub.exe"; Description: "立即运行 SerialHub 控制面板"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\serialhub.ps1"" autostart off"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SerialHub.exe /im hub4com.exe /im serialweb.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillApps"
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 2101"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw2101"
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 8080"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw8080"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 2101-2200"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw2101"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 8080-8200"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw8080"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub Web TCP 8080"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw8080b"
 
 [UninstallDelete]

@@ -105,15 +105,8 @@ try {
     }
     if ($made.Count -eq 0) { Log '警告：没有创建出任何快捷方式' } else { Log "共创建 $($made.Count) 个快捷方式" }
 
-    # firewall
-    $tcpPort = 2101; $webPort = 8080
-    $ini = Join-Path $InstallDir 'etc\serialhub.ini'
-    if (Test-Path $ini) {
-        $m = Select-String -Path $ini -Pattern '^tcp_port\s*=\s*(\d+)' | Select-Object -First 1
-        if ($m) { $tcpPort = [int]$m.Matches[0].Groups[1].Value }
-        $m = Select-String -Path $ini -Pattern '^port\s*=\s*(\d+)' | Select-Object -First 1
-        if ($m) { $webPort = [int]$m.Matches[0].Groups[1].Value }
-    }
+    # firewall: ranges, so any number of serial profiles works out of the box
+    $tcpPort = "2101-2200"; $webPort = "8080-8200"
     foreach ($p in @($tcpPort, $webPort)) {
         $name = "SerialHub TCP $p"
         & netsh advfirewall firewall delete rule name="$name" 2>$null | Out-Null
