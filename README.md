@@ -20,7 +20,9 @@
 
 ## 快速开始（控制面板，推荐）
 
-双击桌面 **SerialHub 串口代理**（或 `C:\serialhub\SerialHub.exe`）：
+双击桌面 **SerialHub 串口代理**（或 `C:\serialhub\SerialHub.exe`）。
+
+> 在新电脑上部署：运行 `dist\SerialHub-Setup-1.0.0.exe`，中文向导里选安装目录和附加任务即可（见 §11）。
 
 ![控制面板](docs/control-panel-running.png)
 
@@ -90,6 +92,7 @@ C:\serialhub\                      ← git 仓库根目录
 ├─ clients\monitor.ps1            Windows 命令行监视（HEX+ASCII）
 ├─ clients\serial-bridge.ps1      Windows：TCP → 本地 COM 口
 ├─ build.ps1                      重新编译两个 exe
+├─ packaging\                     Inno Setup 脚本与中文语言文件
 ├─ release.ps1                    生成 dist\SerialHub-<版本>-portable.zip
 ├─ 安装.cmd / 安装.ps1            一键安装（复制到 Program Files、快捷方式、防火墙）
 ├─ 卸载.cmd / 卸载.ps1            卸载
@@ -138,6 +141,7 @@ http://172.16.12.107:8080/
 - 打开即显示最近 8 KB 历史数据（灰色"历史"标记），随后实时追加。
 - ASCII / HEX / 双栏切换、时间戳、暂停、清空、过滤、保存日志。
 - 允许多个浏览器同时看（上限 20 个连接）。
+- 右上角「◧ 面板」可折叠右侧快捷指令栏，把宽度全留给日志（选择会记住）。
 - **收发全广播**：任一浏览器发的数据，服务端会以 TX 事件回发给**所有**浏览器（含发送方自己），
   所以 A 电脑在页面上发的指令，B 电脑的页面里会以橙色 `TX` 出现——多台机器可以互相看到谁发了什么。
 
@@ -362,23 +366,39 @@ git tag v1.1.0             :: 打版本标签
 ## 11. 打包与部署
 
 ```powershell
-.\release.ps1            # = build.ps1 + 打 zip
-# 输出: dist\SerialHub-1.0.0-portable.zip  (约 690 KB)
+.\release.ps1
+# 输出：
+#   dist\SerialHub-Setup-1.0.0.exe          标准安装包（约 2.6 MB）
+#   dist\SerialHub-1.0.0-portable.zip       绿色版（约 710 KB）
 ```
 
-**绿色版（免安装）**：把 zip 解压到任意目录（如 `D:\Tools\SerialHub`），双击 `SerialHub.exe` 即可。
-程序所有路径都相对自身目录，可以放在 U 盘、任意盘符，不会写注册表。
+### 安装版（推荐给最终用户）
 
-> 绿色版首次在别的电脑上使用时，如局域网访问不了，需用管理员执行一次 `安装.cmd`（只装防火墙和快捷方式），
+双击 `SerialHub-Setup-1.0.0.exe`，标准中文向导：
+
+1. **欢迎** → 2. **选择安装目录**（默认 `C:\Program Files\SerialHub`）→
+3. **附加任务**：创建桌面快捷方式（默认勾选）、开机自动启动（可选）→
+4. **安装**（自动放行防火墙 TCP 2101 / 8080）→ 5. **完成**（可勾选立即运行）。
+
+- 安装目录下的 `etc\`、`logs\` 已授权普通用户可写，面板改配置不会因权限失败；
+- 卸载走「设置 → 应用 → SerialHub 串口代理」，或开始菜单里的「卸载 SerialHub」，
+  会自动停进程、注销计划任务、删除防火墙规则与快捷方式；
+- 安装/卸载日志：`%TEMP%\Setup Log*.txt`。
+
+### 绿色版（免安装）
+
+把 zip 解压到任意目录（如 `D:\Tools\SerialHub`），双击 `SerialHub.exe` 即可。
+程序所有路径都相对自身目录，可放 U 盘、任意盘符，不写注册表。
+
+> 绿色版首次在别的电脑上使用时，如局域网访问不了，双击包内的 `安装.cmd` 走一遍安装（会配置防火墙和快捷方式），
 > 或手动加两条防火墙规则（见 `使用说明.txt`）。
 
-**安装版**：解压后双击 `安装.cmd`，它会：
-1. 复制到 `C:\Program Files\SerialHub`；
-2. 创建桌面 + 开始菜单快捷方式；
-3. 放行入站 TCP 2101 / 8080；
-4. 可选 `-Autostart` 设为开机自启。
+### 构建依赖
 
-卸载：安装目录下的 `卸载.cmd`（会停进程、删计划任务、删防火墙规则、删快捷方式和目录）。
+- 编译 exe：系统自带 `csc.exe`（Windows 自带 .NET Framework），无需 SDK；
+- 生成安装包：Inno Setup 6（`C:\Program Files (x86)\Inno Setup 6\ISCC.exe`）。
+  没装 Inno 时 `release.ps1` 只出绿色版 zip，不会报错；
+- 中文向导语言文件由 `packaging\make-isl.ps1` 从 Inno 的 `Default.isl` 生成（`packaging\ChineseSimplified.isl`）。
 
 > 绿色版与安装版可以共存；同一时间只有一个实例能占用串口（这是设计使然）。
 

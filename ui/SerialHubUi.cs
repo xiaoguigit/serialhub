@@ -317,9 +317,10 @@ namespace SerialHubUi
         {
             Text = "SerialHub 串口代理 v" + Paths.Version;
             StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            ClientSize = new Size(780, 600);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimumSize = new Size(820, 620);
+            ClientSize = new Size(860, 660);
             Font = new Font("Microsoft YaHei", 9F);
             BackColor = Color.FromArgb(248, 249, 251);
 
@@ -489,6 +490,19 @@ namespace SerialHubUi
             tabs.TabPages.Add(pageData);
             tabs.TabPages.Add(pageLog);
             gbLog.Controls.Add(tabs);
+
+            // --- resize behaviour ---
+            gbSerial.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            gbRun.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            gbLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            foreach (Control c in gbSerial.Controls)
+            {
+                if (c.Left >= 520) c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            }
+            foreach (Control c in gbRun.Controls)
+            {
+                if (c.Left >= 280 && c.Top >= 60) c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            }
         }
 
         private static Label MakeLabel(string text, int x, int y)

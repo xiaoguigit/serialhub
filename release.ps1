@@ -27,7 +27,7 @@ Copy-Item (Join-Path $Root 'VERSION') $stage -Force -ErrorAction SilentlyContinu
 Copy-Item (Join-Path $Root 'README.md') $stage -Force
 Copy-Item (Join-Path $Root 'serialhub.ps1') $stage -Force
 Copy-Item (Join-Path $Root '使用说明.txt') $stage -Force -ErrorAction SilentlyContinue
-foreach ($f in @('安装.cmd', '安装.ps1', '卸载.cmd', '卸载.ps1')) {
+foreach ($f in @('安装.cmd', 'install.ps1', '卸载.cmd', 'uninstall.ps1')) {
     $src = Join-Path $Root $f
     if (Test-Path $src) { Copy-Item $src $stage -Force }
 }
@@ -52,3 +52,19 @@ Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Compression
 
 $size = [math]::Round((Get-Item $zip).Length / 1KB)
 Write-Host ("portable package: $zip  ({0:N0} KB, version {1})" -f $size, $Version) -ForegroundColor Green
+
+# --- Inno Setup installer (optional, only if ISCC.exe is available) ---
+$iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+$iss = Join-Path $Root 'packaging\serialhub.iss'
+if ((Test-Path $iscc) -and (Test-Path $iss)) {
+    Write-Host 'building installer (Inno Setup) ...'
+    & $iscc "/DAppVer=$Version" $iss | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Host 'installer build FAILED' -ForegroundColor Red }
+    else {
+        $setup = Join-Path $dist "SerialHub-Setup-$Version.exe"
+        if (Test-Path $setup) {
+            Write-Host ("installer: $setup  ({0:N0} KB)" -f ((Get-Item $setup).Length / 1KB)) -ForegroundColor Green
+        }
+    }
+}
+else { Write-Host 'Inno Setup not found - installer skipped (portable zip is enough)' -ForegroundColor DarkYellow }
