@@ -327,6 +327,7 @@ namespace SerialHubUi
         public MainForm()
         {
             Text = "SerialHub 串口代理 v" + Paths.Version;
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;

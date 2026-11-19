@@ -40,6 +40,7 @@ if ($LASTEXITCODE -ne 0) { throw 'serialweb build failed' }
 # --- control panel ------------------------------------------------------
 Write-Host 'compiling SerialHub.exe ...'
 & $csc /nologo /target:winexe /codepage:65001 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+    "/win32icon:$(Join-Path $Root 'assets\serialhub.ico')" `
     "/out:$(Join-Path $Root 'SerialHub.exe')" (Join-Path $Root 'ui\SerialHubUi.cs') (Join-Path $Root 'ui\TermScreen.cs')
 if ($LASTEXITCODE -ne 0) { throw 'control panel build failed' }
 

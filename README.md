@@ -24,6 +24,11 @@
 
 > 在新电脑上部署：运行 `dist\SerialHub-Setup-1.0.0.exe`，中文向导里选安装目录和附加任务即可（见 §11）。
 
+<img src="assets/serialhub-256.png" width="72" align="right" alt="SerialHub 图标">
+
+> 图标由 `assets\make_icon.py` 用 Pillow 生成（多尺寸 16–256，BMP 帧保证兼容），
+> 修改配色后重跑脚本 → `.\release.ps1` 即自动更新 exe、安装包和网页 favicon。
+
 ![控制面板](docs/control-panel-running.png)
 
 1. **串口 / 波特率**：下拉选择（可手输），数据位/校验/停止位/流控同页可选；
@@ -109,6 +114,8 @@ C:\serialhub\                      ← git 仓库根目录
 ├─ clients\serial-bridge.ps1      Windows：TCP → 本地 COM 口
 ├─ build.ps1                      重新编译两个 exe
 ├─ packaging\                     Inno Setup 脚本与中文语言文件
+├─ assets\serialhub.ico           应用图标（exe/安装包/快捷方式都用它）
+├─ assets\make_icon.py            图标生成脚本（改颜色/尺寸后重跑即可）
 ├─ release.ps1                    生成 dist\SerialHub-<版本>-portable.zip
 ├─ 安装.cmd / 安装.ps1            一键安装（复制到 Program Files、快捷方式、防火墙）
 ├─ 卸载.cmd / 卸载.ps1            卸载

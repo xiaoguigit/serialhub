@@ -23,6 +23,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\SerialHub.exe
+SetupIconFile=..\assets\serialhub.ico
 UninstallDisplayName={#AppName}
 CloseApplications=yes
 RestartApplications=no

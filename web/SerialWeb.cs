@@ -248,7 +248,11 @@ namespace SerialWeb
                 }
                 if (method == "GET" && path == "/favicon.ico")
                 {
-                    Respond(stream, 204, "No Content", "text/plain", new byte[0]);
+                    string fav = Path.Combine(webRoot, "favicon.ico");
+                    if (File.Exists(fav))
+                        Respond(stream, 200, "OK", "image/x-icon", File.ReadAllBytes(fav));
+                    else
+                        Respond(stream, 204, "No Content", "text/plain", new byte[0]);
                     return;
                 }
                 if (method == "GET" && path == "/api/status")
