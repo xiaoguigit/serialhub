@@ -15,6 +15,16 @@ if (-not $Version) {
     $Version = if (Test-Path $vf) { (Get-Content $vf -Raw).Trim() } else { '0.0.0' }
 }
 
+# stop a running instance, otherwise the exe is locked and the build fails
+$wasRunning = [bool](Get-Process hub4com, serialweb -ErrorAction SilentlyContinue)
+if ($wasRunning) {
+    Write-Host 'stopping the running SerialHub before build ...' -ForegroundColor Yellow
+    Get-Process SerialHub -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $starter = Join-Path $Root 'SerialHub.exe'
+    if (Test-Path $starter) { & $starter --stop | Out-Null }
+    Start-Sleep -Seconds 2
+}
+
 if (-not $SkipBuild) { & (Join-Path $Root 'build.ps1') }   # build.ps1 throws on failure
 
 $dist = Join-Path $Root 'dist'
@@ -68,3 +78,12 @@ if ((Test-Path $iscc) -and (Test-Path $iss)) {
     }
 }
 else { Write-Host 'Inno Setup not found - installer skipped (portable zip is enough)' -ForegroundColor DarkYellow }
+
+# bring the proxy back if it was running before the build
+if ($wasRunning) {
+    $starter = Join-Path $Root 'SerialHub.exe'
+    if (Test-Path $starter) {
+        Start-Process -FilePath $starter -ArgumentList '--start' -WindowStyle Hidden | Out-Null
+        Write-Host 'proxy restarted' -ForegroundColor Green
+    }
+}
