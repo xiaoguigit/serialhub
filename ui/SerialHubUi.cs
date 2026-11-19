@@ -314,6 +314,8 @@ namespace SerialHubUi
 
         private CheckBox chkEcho;
         private CheckBox chkShowTx;
+        private CheckBox chkBs08;
+        private ToolTip tips;
 
         private volatile bool tapConnected;
         private System.Windows.Forms.Timer timer;
@@ -473,10 +475,19 @@ namespace SerialHubUi
             chkShowTx.Checked = false;
             dataBar.Controls.Add(chkShowTx);
 
+            chkBs08 = new CheckBox();
+            chkBs08.Text = "BS=08";
+            chkBs08.SetBounds(300, 5, 76, 20);
+            chkBs08.Checked = false;
+            if (tips == null) tips = new ToolTip();
+            tips.SetToolTip(chkBs08, "Backspace 发送 0x08（勾选）或 0x7F（默认）。板卡上 stty -a 看 erase 是 ^H 还是 ^?");
+
+            dataBar.Controls.Add(chkBs08);
+
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(300, 7);
+            lblTap.Location = new Point(384, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
@@ -489,15 +500,15 @@ namespace SerialHubUi
             sendRight.Dock = DockStyle.Right;
             sendRight.Width = 430;
 
-            string[] quick = new string[] { "Ctrl+C", "Ctrl+D", "Esc", "Tab", "↑", "↓", "Enter" };
+            string[] quick = new string[] { "Ctrl+C", "Ctrl+D", "Esc", "Tab", "BS", "↑", "↓", "Enter" };
             int qx = 4;
             foreach (string label in quick)
             {
-                Button qb = MakeButton(label, qx, 2, 54, 24);
+                Button qb = MakeButton(label, qx, 2, 50, 24);
                 string cap = label;
                 qb.Click += delegate { SendQuick(cap); };
                 sendRight.Controls.Add(qb);
-                qx += 58;
+                qx += 52;
             }
             txtSend = new TextBox();
             txtSend.Dock = DockStyle.Fill;
@@ -507,6 +518,8 @@ namespace SerialHubUi
             txtSend.WordWrap = false;
             txtSend.ScrollBars = ScrollBars.None;
             txtSend.BackColor = Color.FromArgb(232, 245, 233);
+            if (tips == null) tips = new ToolTip();
+            tips.SetToolTip(txtSend, "直接键盘输入：每敲一个键立即发送（Enter/Backspace/Tab/Esc/方向键/Ctrl+字母 都支持）");
             txtSend.KeyDown += TxtSend_KeyDown;
             txtSend.KeyPress += TxtSend_KeyPress;
             txtSend.Enter += delegate { txtSend.Text = ""; };
@@ -855,6 +868,7 @@ namespace SerialHubUi
                 case "Ctrl+D": TapWrite(new byte[] { 4 }); break;
                 case "Esc":    TapWrite(new byte[] { 27 }); break;
                 case "Tab":    TapWrite(new byte[] { 9 }); break;
+                case "BS":     TapWrite(new byte[] { (byte)((chkBs08 != null && chkBs08.Checked) ? 8 : 127) }); break;
                 case "Enter":  TapWrite(new byte[] { 13 }); break;
                 case "↑":      TapWrite(new byte[] { 27, 91, 65 }); break;
                 case "↓":      TapWrite(new byte[] { 27, 91, 66 }); break;
@@ -873,7 +887,7 @@ namespace SerialHubUi
                 switch (e.KeyCode)
                 {
                     case Keys.Enter:  data = new byte[] { 13 }; break;
-                    case Keys.Back:   data = new byte[] { 127 }; break;
+                    case Keys.Back:   data = new byte[] { (byte)((chkBs08 != null && chkBs08.Checked) ? 8 : 127) }; break;
                     case Keys.Tab:    data = new byte[] { 9 }; break;
                     case Keys.Escape: data = new byte[] { 27 }; break;
                     case Keys.Up:     data = new byte[] { 27, 91, 65 }; break;
@@ -897,7 +911,7 @@ namespace SerialHubUi
 
         private void TxtSend_KeyPress(object sender, KeyPressEventArgs e)
         {
-            if (e.KeyChar < 32) return;                 // control keys are handled in KeyDown
+            if (e.KeyChar < 32) { e.Handled = true; return; }   // control keys are handled in KeyDown
             TapWrite(Encoding.UTF8.GetBytes(e.KeyChar.ToString()));
             txtSend.Clear();
             e.Handled = true;
@@ -925,6 +939,13 @@ namespace SerialHubUi
                 using (var st = req.GetRequestStream()) st.Write(payload, 0, payload.Length);
                 using (var resp = req.GetResponse()) { }
                 if (chkEcho != null && chkEcho.Checked) AppendData(data, true);
+                try
+                {
+                    string hexLog = BitConverter.ToString(data).Replace("-", " ");
+                    System.IO.File.AppendAllText(Paths.Root + @"\logs\panel-send.log",
+                        DateTime.Now.ToString("HH:mm:ss.fff") + "  " + hexLog + "\r\n");
+                }
+                catch { }
                 return true;
             }
             catch (Exception ex)
