@@ -78,20 +78,27 @@ C:\serialhub\SerialHub.exe --stop          :: 立即停止并释放串口
 ## 2. 目录结构
 
 ```
-C:\serialhub\
-├─ SerialHub.exe              ★ 控制面板（双击启动/停止，选串口和波特率）
-├─ ui\SerialHubUi.cs          面板源码（WinForms，系统自带 csc 编译）
-├─ bin\hub4com.exe            串口 HUB 引擎（com0com 2.1.0.0）
-├─ bin\serialweb.exe          浏览器监控网关（自编译，14 KB）
-├─ web\SerialWeb.cs           网关源码
-├─ web\index.html             监控页面（可直接改样式）
-├─ etc\serialhub.ini          ★ 配置文件（面板会自动写回）
-├─ serialhub.ps1              命令行控制脚本（安装/开机自启/日志）
-├─ clients\monitor.ps1        Windows 命令行监视（HEX+ASCII）
-├─ clients\serial-bridge.ps1  Windows：TCP → 本地 COM 口
-├─ tests\selftest.ps1         免硬件自检
-├─ docs\                      截图
-└─ logs\                      运行日志
+C:\serialhub\                      ← git 仓库根目录
+├─ SerialHub.exe                  控制面板（build.ps1 生成，不入库）
+├─ ui\SerialHubUi.cs              面板源码（WinForms，系统自带 csc 编译）
+├─ bin\hub4com.exe                串口 HUB 引擎（build.ps1 从 vendor 解出）
+├─ bin\serialweb.exe              浏览器监控网关（build.ps1 生成）
+├─ web\SerialWeb.cs               网关源码
+├─ web\index.html                 监控页面（可直接改样式）
+├─ etc\serialhub.ini              配置文件（面板会自动写回）
+├─ serialhub.ps1                  命令行控制脚本（开机自启/日志/自检）
+├─ clients\monitor.ps1            Windows 命令行监视（HEX+ASCII）
+├─ clients\serial-bridge.ps1      Windows：TCP → 本地 COM 口
+├─ build.ps1                      重新编译两个 exe
+├─ release.ps1                    生成 dist\SerialHub-<版本>-portable.zip
+├─ 安装.cmd / 安装.ps1            一键安装（复制到 Program Files、快捷方式、防火墙）
+├─ 卸载.cmd / 卸载.ps1            卸载
+├─ VERSION                        版本号（面板标题会显示）
+├─ vendor\hub4com-386.zip         第三方引擎原始包（离线可重建）
+├─ tests\                         自检与 UI 自动化脚本
+├─ docs\                          截图
+├─ dist\                          打包输出（不入库）
+└─ logs\                          运行日志（不入库）
 ```
 
 ---
@@ -324,7 +331,58 @@ SHA256 `98A5FFD853FEE50FF9CC54B7B8C31AC271705C873843A6BA9026C3D0A69BDAAF`；
 
 ---
 
-## 10. 卸载
+## 10. 版本管理（Git）
+
+`C:\serialhub` 本身就是一个本地 git 仓库（已初始化并提交），日常改动用它留痕：
+
+```bat
+cd C:\serialhub
+git status                 :: 看改了什么
+git diff                   :: 看具体改动
+git log --oneline          :: 历史
+git add -A && git commit -m "说明"   :: 提交
+git tag v1.1.0             :: 打版本标签
+```
+
+入库/不入库的约定：
+
+| 入库 | 不入库（可再生成） |
+|---|---|
+| 源码（`ui\*.cs`、`web\*.cs`、`index.html`）、脚本、配置、文档、截图、`vendor\hub4com-386.zip` | `SerialHub.exe`、`bin\serialweb.exe`、`bin\hub4com.exe`（`build.ps1` 生成）、`logs\`、`dist\` |
+
+改了源码后重新编译：
+
+```powershell
+.\build.ps1
+```
+
+> `build.ps1` 会用系统自带的 `csc.exe` 编译，并从 `vendor\hub4com-386.zip` 解出引擎，
+> 所以新机器上只要有 Windows + 本仓库，就能完整重建，不依赖外网。
+
+## 11. 打包与部署
+
+```powershell
+.\release.ps1            # = build.ps1 + 打 zip
+# 输出: dist\SerialHub-1.0.0-portable.zip  (约 690 KB)
+```
+
+**绿色版（免安装）**：把 zip 解压到任意目录（如 `D:\Tools\SerialHub`），双击 `SerialHub.exe` 即可。
+程序所有路径都相对自身目录，可以放在 U 盘、任意盘符，不会写注册表。
+
+> 绿色版首次在别的电脑上使用时，如局域网访问不了，需用管理员执行一次 `安装.cmd`（只装防火墙和快捷方式），
+> 或手动加两条防火墙规则（见 `使用说明.txt`）。
+
+**安装版**：解压后双击 `安装.cmd`，它会：
+1. 复制到 `C:\Program Files\SerialHub`；
+2. 创建桌面 + 开始菜单快捷方式；
+3. 放行入站 TCP 2101 / 8080；
+4. 可选 `-Autostart` 设为开机自启。
+
+卸载：安装目录下的 `卸载.cmd`（会停进程、删计划任务、删防火墙规则、删快捷方式和目录）。
+
+> 绿色版与安装版可以共存；同一时间只有一个实例能占用串口（这是设计使然）。
+
+## 12. 卸载
 
 ```powershell
 .\serialhub.ps1 uninstall                    # 停服务、删两个计划任务、删防火墙规则（文件保留）
@@ -333,7 +391,7 @@ Remove-Item C:\serialhub -Recurse -Force     # 彻底清理
 
 ---
 
-## 11. 已知限制
+## 13. 已知限制
 
 1. hub4com 是 2008-2014 年的项目（2.1.0.0 为最后版本），已锁定版本不再升级。
 2. 无鉴权 / 无 TLS；监控页也没有登录（内网使用）。

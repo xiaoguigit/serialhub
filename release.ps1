@@ -27,6 +27,10 @@ Copy-Item (Join-Path $Root 'VERSION') $stage -Force -ErrorAction SilentlyContinu
 Copy-Item (Join-Path $Root 'README.md') $stage -Force
 Copy-Item (Join-Path $Root 'serialhub.ps1') $stage -Force
 Copy-Item (Join-Path $Root '使用说明.txt') $stage -Force -ErrorAction SilentlyContinue
+foreach ($f in @('安装.cmd', '安装.ps1', '卸载.cmd', '卸载.ps1')) {
+    $src = Join-Path $Root $f
+    if (Test-Path $src) { Copy-Item $src $stage -Force }
+}
 
 foreach ($d in @('bin', 'web', 'clients', 'etc', 'docs')) {
     $src = Join-Path $Root $d
