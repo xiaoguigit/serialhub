@@ -316,6 +316,8 @@ namespace SerialHubUi
         private CheckBox chkHexSend;
         private CheckBox chkEcho;
         private CheckBox chkShowTx;
+        private Button btnDirect;
+        private bool directMode;
         private volatile bool tapConnected;
         private System.Windows.Forms.Timer timer;
         private long logPos;
@@ -488,7 +490,7 @@ namespace SerialHubUi
 
             Panel sendRight = new Panel();
             sendRight.Dock = DockStyle.Right;
-            sendRight.Width = 420;
+            sendRight.Width = 500;
 
             btnSendData = MakeButton("发送", 4, 2, 56, 24);
             btnSendData.Click += delegate { SendFromPanel(); };
@@ -505,8 +507,20 @@ namespace SerialHubUi
             chkHexSend.SetBounds(136, 4, 56, 20);
             sendRight.Controls.Add(chkHexSend);
 
+            btnDirect = MakeButton("直通", 196, 2, 72, 24);
+            btnDirect.Click += delegate
+            {
+                directMode = !directMode;
+                btnDirect.BackColor = directMode ? Color.FromArgb(31, 111, 235) : SystemColors.Control;
+                btnDirect.ForeColor = directMode ? Color.White : SystemColors.ControlText;
+                txtSend.Text = "";
+                txtSend.BackColor = directMode ? Color.FromArgb(232, 245, 233) : SystemColors.Window;
+                txtSend.Focus();
+            };
+            sendRight.Controls.Add(btnDirect);
+
             string[] quick = new string[] { "Ctrl+C", "Ctrl+D", "Esc", "Tab" };
-            int qx = 196;
+            int qx = 280;
             foreach (string label in quick)
             {
                 Button qb = MakeButton(label, qx, 2, 50, 24);
@@ -519,10 +533,9 @@ namespace SerialHubUi
             txtSend = new TextBox();
             txtSend.Dock = DockStyle.Fill;
             txtSend.Font = new Font("Consolas", 9F);
-            txtSend.KeyDown += delegate(object o, KeyEventArgs ke)
-            {
-                if (ke.KeyCode == Keys.Enter) { ke.SuppressKeyPress = true; SendFromPanel(); }
-            };
+            txtSend.KeyDown += TxtSend_KeyDown;
+            txtSend.KeyPress += TxtSend_KeyPress;
+            txtSend.Enter += delegate { if (directMode) txtSend.Text = ""; };
 
             sendBar.Controls.Add(txtSend);
             sendBar.Controls.Add(sendRight);
@@ -880,6 +893,50 @@ namespace SerialHubUi
             }
         }
 
+        private void TxtSend_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (!directMode) return;
+
+            byte[] data = null;
+            if (e.Control && e.KeyCode >= Keys.A && e.KeyCode <= Keys.Z)
+            {
+                data = new byte[] { (byte)(e.KeyCode - Keys.A + 1) };      // Ctrl+A..Z -> 0x01..0x1A
+            }
+            else
+            {
+                switch (e.KeyCode)
+                {
+                    case Keys.Enter:  data = new byte[] { 13 }; break;
+                    case Keys.Back:   data = new byte[] { 127 }; break;
+                    case Keys.Tab:    data = new byte[] { 9 }; break;
+                    case Keys.Escape: data = new byte[] { 27 }; break;
+                    case Keys.Up:     data = new byte[] { 27, 91, 65 }; break;
+                    case Keys.Down:   data = new byte[] { 27, 91, 66 }; break;
+                    case Keys.Right:  data = new byte[] { 27, 91, 67 }; break;
+                    case Keys.Left:   data = new byte[] { 27, 91, 68 }; break;
+                    case Keys.Home:   data = new byte[] { 27, 91, 72 }; break;
+                    case Keys.End:    data = new byte[] { 27, 91, 70 }; break;
+                    case Keys.Insert: data = new byte[] { 27, 91, 50, 126 }; break;
+                    case Keys.Delete: data = new byte[] { 27, 91, 51, 126 }; break;
+                }
+            }
+            if (data != null)
+            {
+                TapWrite(data);
+                txtSend.Clear();
+                e.SuppressKeyPress = true;
+                e.Handled = true;
+            }
+        }
+
+        private void TxtSend_KeyPress(object sender, KeyPressEventArgs e)
+        {
+            if (!directMode) return;
+            if (e.KeyChar < 32) return;                 // control keys are handled in KeyDown
+            TapWrite(Encoding.UTF8.GetBytes(e.KeyChar.ToString()));
+            txtSend.Clear();
+            e.Handled = true;
+        }
         private void SendFromPanel()
         {
             if (txtSend == null) return;
