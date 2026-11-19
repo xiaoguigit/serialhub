@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""
+install_mcp.py - register SerialHub as an MCP server for AI agents.
+
+Runs on the machine where the agent lives (Linux / macOS / Windows).
+It tries, in this order:
+
+  1. Claude Code CLI  -> `claude mcp add serialhub -- <python> serialhub_mcp.py ...`
+  2. Codex CLI        -> append [mcp_servers.serialhub] to ~/.codex/config.toml
+  3. prints the exact snippets to paste if neither CLI is present
+
+Examples
+--------
+  python3 install_mcp.py --host 172.16.12.107
+  python3 install_mcp.py --host 172.16.12.107 --port 2101 --web 8080 --dry-run
+  python3 install_mcp.py --uninstall
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MCP = os.path.join(HERE, "serialhub_mcp.py")
+SKILL = os.path.join(HERE, "skills", "serial")
+NAME = "serialhub"
+
+
+def run(cmd, dry):
+    print("  $ " + " ".join(cmd))
+    if dry:
+        return 0
+    try:
+        p = subprocess.run(cmd, check=False)
+        return p.returncode
+    except OSError as exc:
+        print("    ! %s" % exc)
+        return 1
+
+
+def claude_install(args, dry):
+    if args.uninstall:
+        run(["claude", "mcp", "remove", NAME], dry)
+        return
+    run(["claude", "mcp", "add", NAME, "--", args.python, MCP,
+         "--host", args.host, "--port", str(args.port), "--web", str(args.web)], dry)
+
+
+def codex_config_path():
+    return os.path.join(os.path.expanduser("~"), ".codex", "config.toml")
+
+
+def codex_install(args, dry):
+    path = codex_config_path()
+    block = (
+        "\n[mcp_servers.%s]\n"
+        'command = "%s"\n'
+        'args = ["%s", "--host", "%s", "--port", "%d", "--web", "%d"]\n'
+    ) % (NAME, args.python.replace("\\", "\\\\"), MCP.replace("\\", "\\\\"),
+         args.host, args.port, args.web)
+
+    if args.uninstall:
+        if not os.path.exists(path):
+            print("  (no %s)" % path)
+            return
+        text = open(path, encoding="utf-8").read()
+        if "[mcp_servers.%s]" % NAME not in text:
+            print("  (not registered in %s)" % path)
+            return
+        out, skipping = [], False
+        for line in text.splitlines():
+            if line.strip() == "[mcp_servers.%s]" % NAME:
+                skipping = True
+                continue
+            if skipping and line.startswith("[") and line.strip() != "[mcp_servers.%s]" % NAME:
+                skipping = False
+            if not skipping:
+                out.append(line)
+        if not dry:
+            open(path, "w", encoding="utf-8").write("\n".join(out).rstrip() + "\n")
+        print("  removed from %s" % path)
+        return
+
+    if os.path.exists(path):
+        text = open(path, encoding="utf-8").read()
+        if "[mcp_servers.%s]" % NAME in text:
+            print("  already registered in %s" % path)
+            return
+    print("  append to %s:" % path)
+    print(block)
+    if not dry:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(block)
+        print("  written")
+
+
+def install_skill(args, dry):
+    home = os.path.expanduser("~")
+    dst = os.path.join(home, ".claude", "skills", "serial")
+    if args.uninstall:
+        if os.path.isdir(dst):
+            print("  remove %s" % dst)
+            if not dry:
+                shutil.rmtree(dst)
+        return
+    if not os.path.isdir(SKILL):
+        print("  (skill folder missing: %s)" % SKILL)
+        return
+    print("  copy %s -> %s" % (SKILL, dst))
+    if not dry:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(SKILL, dst)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="register SerialHub MCP for Claude Code / Codex")
+    ap.add_argument("--host", default="127.0.0.1", help="SerialHub host the agent should use")
+    ap.add_argument("--port", type=int, default=2101)
+    ap.add_argument("--web", type=int, default=8080)
+    ap.add_argument("--python", default=sys.executable, help="python interpreter to record")
+    ap.add_argument("--uninstall", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="only print what would be done")
+    args = ap.parse_args()
+
+    print("SerialHub MCP installer")
+    print("  script : " + MCP)
+    print("  target : %s:%d (web %d)" % (args.host, args.port, args.web))
+    print("  python : " + args.python)
+
+    have_claude = shutil.which("claude") is not None
+    have_codex = shutil.which("codex") is not None
+
+    print("\n[1/3] Claude Code")
+    if have_claude:
+        claude_install(args, args.dry_run)
+    else:
+        print("  claude CLI not found; run this yourself:")
+        q = lambda s: '"%s"' % s if " " in s else s
+        print("  claude mcp add %s -- %s %s --host %s --port %d --web %d"
+              % (NAME, q(args.python), q(MCP), args.host, args.port, args.web))
+
+    print("\n[2/3] Codex")
+    if have_codex or os.path.exists(codex_config_path()):
+        codex_install(args, args.dry_run)
+    else:
+        print("  (no ~/.codex/config.toml, nothing written; snippet follows)")
+        codex_install(args, args.dry_run)
+
+    print("\n[3/3] Claude skill (optional)")
+    install_skill(args, args.dry_run)
+
+    print("\ndone." + ("  [dry-run: nothing changed]" if args.dry_run else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

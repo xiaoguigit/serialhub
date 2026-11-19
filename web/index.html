@@ -752,7 +752,9 @@
     paused = !paused; this.textContent = paused?'继续':'暂停'; this.classList.toggle('on',paused);
   };
   document.getElementById('clear').onclick = function(){
-    chunks=[]; logEl.innerHTML=''; frames=0; updateStats();
+    chunks=[]; frames=0; updateStats();
+    if (viewMode === 'term'){ term = null; termDom(); replayTerm(); return; }
+    logEl.innerHTML='';
     var d=document.createElement('div'); d.className='empty'; d.textContent='已清空'; logEl.appendChild(d);
   };
   document.getElementById('save').onclick = function(){
@@ -770,7 +772,10 @@
     for (var i=0;i<ts.length;i++) ts[i].style.display = showTs?'':'none';
   };
   document.getElementById('auto').onchange = function(){ autoScroll = this.checked; };
-  document.getElementById('echo').onchange = function(){ localEcho = this.checked; };
+  document.getElementById('echo').onchange = function(){
+    localEcho = this.checked;
+    if (localEcho) toast('本地回显已开：设备本身也回显时会出现重复字符');
+  };
   document.getElementById('filter').oninput = function(){
     var f=this.value.trim().toLowerCase();
     var nodes=logEl.querySelectorAll('.chunk');

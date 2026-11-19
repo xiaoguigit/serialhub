@@ -315,6 +315,7 @@ namespace SerialHubUi
         private CheckBox chkCrlfSend;
         private CheckBox chkHexSend;
         private CheckBox chkEcho;
+        private CheckBox chkShowTx;
         private volatile bool tapConnected;
         private System.Windows.Forms.Timer timer;
         private long logPos;
@@ -467,10 +468,16 @@ namespace SerialHubUi
             chkEcho.Checked = false;
             dataBar.Controls.Add(chkEcho);
 
+            chkShowTx = new CheckBox();
+            chkShowTx.Text = "显示 TX";
+            chkShowTx.SetBounds(214, 5, 80, 20);
+            chkShowTx.Checked = false;
+            dataBar.Controls.Add(chkShowTx);
+
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(216, 7);
+            lblTap.Location = new Point(300, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
@@ -776,27 +783,67 @@ namespace SerialHubUi
 
         private void TapLoop()
         {
-            byte[] buf = new byte[4096];
+            // Subscribe to the web gateway's SSE stream: it labels RX (serial) and
+            // TX (writes from any client), so the panel can show serial data only.
             while (tapRun)
             {
                 TcpClient c = null;
                 try
                 {
                     c = new TcpClient();
-                    c.Connect(IPAddress.Loopback, Proxy.TcpPort);
+                    c.NoDelay = true;
+                    c.Connect(IPAddress.Loopback, Proxy.WebPort);
                     tap = c;
                     NetworkStream s = c.GetStream();
-                    s.ReadTimeout = 500;
+                    s.ReadTimeout = 700;
+
+                    string req = "GET /api/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                                 "Accept: text/event-stream\r\nConnection: keep-alive\r\n\r\n";
+                    byte[] rb = Encoding.ASCII.GetBytes(req);
+                    s.Write(rb, 0, rb.Length);
+                    s.Flush();
+
+                    StringBuilder head = new StringBuilder();
+                    while (true)
+                    {
+                        int hb;
+                        try { hb = s.ReadByte(); }
+                        catch (IOException) { continue; }
+                        if (hb < 0) throw new IOException("closed by server");
+                        head.Append((char)hb);
+                        if (head.Length >= 4 && head.ToString().EndsWith("\r\n\r\n")) break;
+                        if (head.Length > 8192) throw new IOException("bad response header");
+                    }
                     tapConnected = true;
+
+                    StringBuilder line = new StringBuilder();
+                    string ev = "";
                     while (tapRun)
                     {
-                        int n;
-                        try { n = s.Read(buf, 0, buf.Length); }
-                        catch (IOException) { continue; }   // read timeout
-                        if (n <= 0) break;
-                        byte[] chunk = new byte[n];
-                        Buffer.BlockCopy(buf, 0, chunk, 0, n);
-                        try { BeginInvoke(new Action(delegate { AppendData(chunk); })); } catch { }
+                        int b;
+                        try { b = s.ReadByte(); }
+                        catch (IOException) { continue; }        // read timeout
+                        if (b < 0) break;
+                        if (b == '\n')
+                        {
+                            string ln = line.ToString().TrimEnd('\r');
+                            line.Clear();
+                            if (ln.Length == 0) { ev = ""; continue; }
+                            if (ln.StartsWith("event: ")) { ev = ln.Substring(7).Trim(); }
+                            else if (ln.StartsWith("data: "))
+                            {
+                                byte[] data;
+                                try { data = Convert.FromBase64String(ln.Substring(6)); }
+                                catch { continue; }
+                                bool isTx = (ev == "tx");
+                                if (isTx && !(chkShowTx != null && chkShowTx.Checked)) continue;
+                                byte[] copy = data;
+                                bool tx = isTx;
+                                try { BeginInvoke(new Action(delegate { AppendData(copy, tx); })); } catch { }
+                            }
+                            continue;
+                        }
+                        if (line.Length < 65536) line.Append((char)b);
                     }
                 }
                 catch { }
@@ -811,7 +858,6 @@ namespace SerialHubUi
                 Thread.Sleep(800);
             }
         }
-
         private static byte[] HexToBytes(string s)
         {
             StringBuilder sb = new StringBuilder();
@@ -840,10 +886,7 @@ namespace SerialHubUi
             string text = txtSend.Text;
             if (string.IsNullOrEmpty(text)) return;
             byte[] data;
-            if (chkHexSend != null && chkHexSend.Checked)
-            {
-                data = HexToBytes(text);
-            }
+            if (chkHexSend != null && chkHexSend.Checked) data = HexToBytes(text);
             else
             {
                 string payload = text;
@@ -855,20 +898,27 @@ namespace SerialHubUi
 
         private bool TapWrite(byte[] data)
         {
-            if (!tapConnected || tap == null)
+            // writes go through the HTTP API so that the gateway puts them on the bus
+            if (!tapConnected)
             {
                 SetTapLabel("未连接，无法发送", false);
                 return false;
             }
             try
             {
-                lock (tapWriteLock)
-                {
-                    NetworkStream st = tap.GetStream();
-                    st.Write(data, 0, data.Length);
-                    st.Flush();
-                }
-                if (chkEcho != null && chkEcho.Checked) AppendData(data);
+                string hex = BitConverter.ToString(data).Replace("-", "");
+                string body = "{\"data\":\"" + hex + "\",\"encoding\":\"hex\"}";
+                byte[] payload = Encoding.UTF8.GetBytes(body);
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(
+                    "http://127.0.0.1:" + Proxy.WebPort + "/api/send");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Proxy = null;
+                req.Timeout = 4000;
+                req.ContentLength = payload.Length;
+                using (var st = req.GetRequestStream()) st.Write(payload, 0, payload.Length);
+                using (var resp = req.GetResponse()) { }
+                if (chkEcho != null && chkEcho.Checked) AppendData(data, true);
                 return true;
             }
             catch (Exception ex)
@@ -879,6 +929,11 @@ namespace SerialHubUi
         }
 
         private void AppendData(byte[] b)
+        {
+            AppendData(b, false);
+        }
+
+        private void AppendData(byte[] b, bool isTx)
         {
             if (txtData == null || txtData.IsDisposed) return;
             StringBuilder sb = new StringBuilder();

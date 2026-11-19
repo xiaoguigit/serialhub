@@ -40,6 +40,11 @@
 - **运行日志**：hub4com 的连接/断开、错误等诊断信息（已过滤掉客户端正常断开产生的 `ERROR 64` 噪声）。
 - **发送栏**（串口数据页签底部）：输入框 + 「发送」（Enter 即发）、`+CRLF`、`HEX` 三种模式，
   以及 **Ctrl+C / Ctrl+D / Esc / Tab** 四个常用控制键按钮；勾「本地回显」可看到自己发的数据。
+- 数据页签默认只显示**串口收到的数据（RX）**；勾「显示 TX」才会把任意客户端发往串口的数据也列出来
+  （面板通过网关的 SSE 订阅，能区分 RX/TX，所以不会出现"每个字母两次"的重影）。
+
+> 面板的数据页签依赖 Web 网关（8080）；若在 `serialhub.ini` 里把 `[web] enabled` 设为 0，
+> 面板会一直显示"重连中"，此时请改用「运行日志」页签。
 
 ![面板的串口数据页签](docs/panel-data.png)
 
@@ -283,7 +288,17 @@ Agent 通常跑在 Linux 开发机上，只要能访问这台电脑的 2101（TC
 | `serial_write(data, encoding, append_crlf, wait)` | 发数据，`encoding=hex` 可发原始字节 |
 | `serial_expect(pattern, timeout, send, regex)` | 发指令并等待提示符（最常用） |
 
-**把 tools 拷到 Agent 机器**（例如 `/opt/serialhub/tools`），然后注册：
+**把 tools 拷到 Agent 机器**（例如 `/opt/serialhub/tools`），然后一条命令注册（推荐）：
+
+```bash
+python3 /opt/serialhub/tools/install_mcp.py --host 172.16.12.107
+```
+
+它会自动：① 检测到 `claude` 就执行 `claude mcp add serialhub ...`；② 往 `~/.codex/config.toml` 写
+`[mcp_servers.serialhub]`（已存在则跳过）；③ 把 `skills/serial` 复制到 `~/.claude/skills/`；
+都没有时打印可复制的片段。加 `--dry-run` 只看不动，`--uninstall` 反向卸载。
+
+手动注册（等价内容）：
 
 ```bash
 # Claude Code（用户级）

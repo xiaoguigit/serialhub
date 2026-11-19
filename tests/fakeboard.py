@@ -11,6 +11,7 @@ import time
 
 HOST = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 2101
+ECHO = "--echo" in sys.argv          # behave like a tty: echo every byte back
 
 s = socket.create_connection((HOST, PORT), timeout=5)
 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -46,6 +47,8 @@ while True:
         break
     if not chunk:
         break
+    if ECHO:
+        s.sendall(chunk)             # tty-style echo, before line handling
     buf += chunk
     while b"\n" in buf:
         line, buf = buf.split(b"\n", 1)
