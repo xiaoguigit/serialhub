@@ -49,6 +49,7 @@ Source: "..\web\index.html";  DestDir: "{app}\web"; Flags: ignoreversion
 Source: "..\clients\*";       DestDir: "{app}\clients"; Flags: ignoreversion
 Source: "..\etc\serialhub.ini"; DestDir: "{app}\etc"; Flags: ignoreversion
 Source: "..\docs\*";          DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\tools\*";         DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs
 
 [Dirs]
 Name: "{app}\logs"; Permissions: users-modify

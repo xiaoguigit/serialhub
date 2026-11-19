@@ -261,6 +261,72 @@ curl -N http://172.16.12.107:8080/api/stream      # SSE 原始流
 
 ---
 
+### 5.4 AI Agent（Claude Code / Codex）
+
+Agent 通常跑在 Linux 开发机上，只要能访问这台电脑的 2101（TCP）和 8080（HTTP）即可，
+**不需要在这台电脑上装任何 Agent 运行时**。
+
+`tools\` 里是两个零依赖的 Python 脚本（只用标准库，3.8+）：
+
+| 文件 | 作用 |
+|---|---|
+| `tools\serialhub_mcp.py` | **MCP 服务器（stdio）**，暴露 4 个工具给 Agent |
+| `tools\serialctl.py` | 命令行客户端，脚本/无 MCP 时用 |
+| `tools\skills\serial\SKILL.md` | Claude Code 技能说明（告诉 Agent 何时、怎么用） |
+
+工具：
+
+| 工具 | 说明 |
+|---|---|
+| `serial_status` | 查代理状态（串口、波特率、是否连通） |
+| `serial_read(seconds, max_bytes)` | 读接下来 N 秒板卡输出（无历史回放） |
+| `serial_write(data, encoding, append_crlf, wait)` | 发数据，`encoding=hex` 可发原始字节 |
+| `serial_expect(pattern, timeout, send, regex)` | 发指令并等待提示符（最常用） |
+
+**把 tools 拷到 Agent 机器**（例如 `/opt/serialhub/tools`），然后注册：
+
+```bash
+# Claude Code（用户级）
+claude mcp add serialhub -- python3 /opt/serialhub/tools/serialhub_mcp.py \
+    --host 172.16.12.107 --port 2101 --web 8080
+
+# Claude Code（项目级 .mcp.json）
+{"mcpServers":{"serialhub":{"command":"python3","args":[
+  "/opt/serialhub/tools/serialhub_mcp.py","--host","172.16.12.107"]}}}
+```
+
+```toml
+# Codex CLI: ~/.codex/config.toml
+[mcp_servers.serialhub]
+command = "python3"
+args = ["/opt/serialhub/tools/serialhub_mcp.py",
+        "--host", "172.16.12.107", "--port", "2101", "--web", "8080"]
+```
+
+安装技能（让 Agent 知道什么时候该用串口）：
+
+```bash
+mkdir -p ~/.claude/skills && cp -r /opt/serialhub/tools/skills/serial ~/.claude/skills/
+```
+
+不用 MCP 时，Agent 直接用 Bash 调 CLI（退出码：0 成功、2 超时、3 连不上）：
+
+```bash
+python3 tools/serialctl.py --host 172.16.12.107 status
+python3 tools/serialctl.py --host 172.16.12.107 read --seconds 5
+python3 tools/serialctl.py --host 172.16.12.107 expect "login:" --timeout 20
+python3 tools/serialctl.py --host 172.16.12.107 expect "#" --send "id" --timeout 5
+python3 tools/serialctl.py --host 172.16.12.107 write 03 --hex --no-crlf   # Ctrl+C
+```
+
+要点：
+
+- 串口是**共享、慢速**资源，Agent 应一次只做一条交互，优先用 `serial_expect` 而不是盲发；
+- `serial_read` 不含历史，需要历史/实时屏幕请看 Web 监控页；
+- 波特率由服务端决定，Agent 侧不设置；
+- 与 D:\Ross（Tabby+MCP）的区别：那套需要 Tabby 图形界面常开，这套直接对接 SerialHub，无 GUI 依赖。
+
+---
 ## 6. 配置（C:\serialhub\etc\serialhub.ini）
 
 ```ini
