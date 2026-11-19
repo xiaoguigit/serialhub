@@ -40,6 +40,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage 'logs') | Out-Null
 Get-ChildItem (Join-Path $stage 'bin') -File |
     Where-Object { $_.Extension -notin '.exe', '.bat' } |
     Remove-Item -Force
+Get-ChildItem (Join-Path $stage 'web') -Filter *.cs -ErrorAction SilentlyContinue | Remove-Item -Force
 
 $zip = Join-Path $dist "SerialHub-$Version-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
