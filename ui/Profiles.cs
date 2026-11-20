@@ -57,6 +57,7 @@ namespace SerialHubUi
     internal static class HubConfig
     {
         public static string Token = "";
+        public static int LastTab = 0;
     }
 
     /// <summary>One serial port = one profile (own TCP port and web port).</summary>
@@ -150,6 +151,12 @@ namespace SerialHubUi
             {
                 string tk;
                 if (values["hub"].TryGetValue("token", out tk)) HubConfig.Token = tk;
+                string lt;
+                if (values["hub"].TryGetValue("last_tab", out lt))
+                {
+                    int v;
+                    if (int.TryParse(lt, out v)) HubConfig.LastTab = v;
+                }
             }
             if (list.Count == 0)
             {
@@ -179,6 +186,7 @@ namespace SerialHubUi
             sb.AppendLine("[hub]");
             sb.AppendLine("# optional access token for all web monitors (/api/* and pages)");
             sb.AppendLine("token=" + HubConfig.Token);
+            sb.AppendLine("last_tab=" + HubConfig.LastTab);
             sb.AppendLine();
             foreach (var p in profiles)
             {
@@ -225,7 +233,7 @@ namespace SerialHubUi
                         if (File.Exists(path + ".1")) File.Delete(path + ".1");
                         File.Move(path, path + ".1");
                     }
-                    File.AppendAllText(path, text);
+                    File.AppendAllText(path, text, new UTF8Encoding(true));
                 }
             }
             catch { }

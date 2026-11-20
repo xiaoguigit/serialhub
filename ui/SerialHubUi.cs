@@ -28,10 +28,12 @@ namespace SerialHubUi
         private ListView list;
         private ComboBox cmbPort, cmbBaud, cmbData, cmbParity, cmbStop, cmbFlow;
         private NumericUpDown numTcp, numWeb;
-        private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnSave, btnRefreshPorts;
+        private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnSave, btnRevert, btnRefreshPorts;
         private Label lblHint, lblTap;
         private GroupBox gbMon;
         private bool loading;
+        private TextBox txtActions;
+        private TabPage pageActions;
         private TabControl tabs;
         private TermView termView;
         private TextBox txtLogBox, txtSend;
@@ -174,6 +176,14 @@ namespace SerialHubUi
             gbSet.Controls.Add(numWeb);
 
             btnSave = MakeButton("保存设置", 496, 58, 90, 26);
+            btnRevert = MakeButton("还原", 592, 58, 60, 26);
+            btnRevert.Click += delegate
+            {
+                var sel = Selected;
+                if (sel != null) Action("还原", sel.Section + " 放弃未保存修改");
+                LoadSelected();
+            };
+            gbSet.Controls.Add(btnRevert);
             btnSave.Click += delegate
             {
                 ApplyControls();
@@ -184,7 +194,7 @@ namespace SerialHubUi
             };
             gbSet.Controls.Add(btnSave);
 
-            lblHint = MakeLabel("提示：停止后串口立即释放；Web 端口 0 = 不启用网页。", 600, 62);
+            lblHint = MakeLabel("提示：停止后串口立即释放；Web 端口 0 = 不启用网页。", 664, 62);
             lblHint.ForeColor = Color.FromArgb(110, 118, 129);
             gbSet.Controls.Add(lblHint);
 
@@ -283,8 +293,21 @@ namespace SerialHubUi
             txtLogBox.BorderStyle = BorderStyle.None;
             pageLog.Controls.Add(txtLogBox);
 
+            pageActions = new TabPage("操作日志");
+            txtActions = new TextBox();
+            txtActions.Multiline = true;
+            txtActions.ReadOnly = true;
+            txtActions.ScrollBars = ScrollBars.Vertical;
+            txtActions.Dock = DockStyle.Fill;
+            txtActions.BackColor = Color.FromArgb(17, 22, 29);
+            txtActions.ForeColor = Color.FromArgb(201, 209, 217);
+            txtActions.Font = new Font("Consolas", 9F);
+            txtActions.BorderStyle = BorderStyle.None;
+            pageActions.Controls.Add(txtActions);
+
             tabs.TabPages.Add(pageData);
             tabs.TabPages.Add(pageLog);
+            tabs.TabPages.Add(pageActions);
             gbMon.Controls.Add(tabs);
 
             cmbPort.TextChanged += delegate { MarkDirty(); };
@@ -450,6 +473,7 @@ namespace SerialHubUi
             SwitchTap(p);
             LoadLog(p);
             UpdateMonitorTitle();
+            Action("选择端口", p.Section + " " + p.Port);
             MarkDirty();
         }
 
@@ -498,6 +522,12 @@ namespace SerialHubUi
                 lblHint.Text = "● 未保存的修改（保存后立即应用）";
                 lblHint.ForeColor = Color.FromArgb(176, 96, 0);
             }
+        }
+
+        private static string Snapshot(Profile p)
+        {
+            return p.Port + " " + p.Baud + " " + p.Data + p.Parity + p.StopBits + " flow=" + p.Flow
+                 + " tcp=" + p.TcpPort + " web=" + (p.EnableWeb ? p.WebPort.ToString() : "off");
         }
 
         private void SaveSelectedSettings()
@@ -550,15 +580,15 @@ namespace SerialHubUi
             {
                 if (string.IsNullOrEmpty(p.Port)) return p.Name + "：串口不能为空";
                 string key = p.Port.ToUpperInvariant();
-                if (ports.ContainsKey(key)) return "串口 " + p.Port + " 被 " + ports[key] + " 和 " + p.Name + " 重复使用";
+                if (ports.ContainsKey(key)) return "串口 " + p.Port + " 被 " + ports[key] + " 和 " + p.Section + " 重复使用";
                 ports[key] = p.Name;
 
-                if (tcps.ContainsKey(p.TcpPort)) return "TCP 端口 " + p.TcpPort + " 被 " + tcps[p.TcpPort] + " 和 " + p.Name + " 重复使用";
+                if (tcps.ContainsKey(p.TcpPort)) return "TCP 端口 " + p.TcpPort + " 被 " + tcps[p.TcpPort] + " 和 " + p.Section + " 重复使用";
                 tcps[p.TcpPort] = p.Name;
 
                 if (p.EnableWeb)
                 {
-                    if (webs.ContainsKey(p.WebPort)) return "Web 端口 " + p.WebPort + " 被 " + webs[p.WebPort] + " 和 " + p.Name + " 重复使用";
+                    if (webs.ContainsKey(p.WebPort)) return "Web 端口 " + p.WebPort + " 被 " + webs[p.WebPort] + " 和 " + p.Section + " 重复使用";
                     webs[p.WebPort] = p.Name;
                 }
                 if (p.TcpPort == p.WebPort) return p.Name + "：TCP 端口和 Web 端口不能相同";
@@ -570,6 +600,7 @@ namespace SerialHubUi
 
         private void AddProfile()
         {
+            Action("新增端口", "(before) " + profiles.Count + " 个端口");
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var x in profiles) if (!string.IsNullOrEmpty(x.Port)) used.Add(x.Port);
 
@@ -611,6 +642,7 @@ namespace SerialHubUi
 
         private void RemoveProfile()
         {
+            Action("删除端口", (Selected != null ? Selected.Section + " " + Selected.Port : "-"));
             var p = Selected;
             if (p == null || profiles.Count <= 1) return;
             if (MessageBox.Show("删除端口 " + p.Name + " ？", "SerialHub", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
@@ -636,6 +668,7 @@ namespace SerialHubUi
 
         private void RestartSelected()
         {
+            Action("重启", (Selected != null ? Selected.Section : "-"));
             var p = Selected;
             if (p == null) return;
             bool wasWanted = wanted.Contains(p.Section);
@@ -648,6 +681,7 @@ namespace SerialHubUi
 
         private void Start(Profile p)
         {
+            Action("启动", p.Section + " " + p.Port + " tcp " + p.TcpPort + " web " + (p.EnableWeb ? p.WebPort.ToString() : "off"));
             ProfileRunner r;
             if (runners.TryGetValue(p.Section, out r) && r != null && r.IsRunning)
             {
@@ -698,7 +732,7 @@ namespace SerialHubUi
                 KillListeners(p.TcpPort);
                 if (p.EnableWeb) KillListeners(p.WebPort);
             }
-            Event(p.Section, "stop", "ok");
+            Action("停止", p.Section + " " + p.Port);
         }
 
         private static void KillListeners(int port)
@@ -721,6 +755,7 @@ namespace SerialHubUi
 
         private void StartAll()
         {
+            Action("全部启动", profiles.Count + " 个端口（使用已保存的配置）");
             ApplyControls();
             if (!SaveProfiles()) return;
             foreach (var p in profiles) Start(p);
@@ -729,6 +764,7 @@ namespace SerialHubUi
 
         private void StopAll()
         {
+            Action("全部停止", profiles.Count + " 个端口");
             foreach (var p in profiles) Stop(p);
             RefreshCurrent();
         }
@@ -785,6 +821,27 @@ namespace SerialHubUi
             }
         }
 
+        private void Action(string kind, string detail)
+        {
+            string line = DateTime.Now.ToString("HH:mm:ss.fff") + "  " + kind.PadRight(12) + " " + detail;
+            try
+            {
+                LogRotator.Append(Paths.LogDir + @"\panel-actions.log", line + "\r\n");
+            }
+            catch { }
+            try
+            {
+                if (txtActions != null && !txtActions.IsDisposed)
+                {
+                    if (txtActions.TextLength > 400000)
+                        txtActions.Text = txtActions.Text.Substring(txtActions.TextLength - 300000);
+                    txtActions.AppendText(line + "\r\n");
+                }
+            }
+            catch { }
+            Event(Selected != null ? Selected.Section : "-", kind, detail);
+        }
+
         private void Event(string section, string kind, string detail)
         {
             try
@@ -806,6 +863,7 @@ namespace SerialHubUi
             int port = (p != null && p.EnableWeb) ? p.WebPort : 0;
             if (port == tapWebPort && tapRun) return;
             tapWebPort = port;
+            Action("切换监视", port > 0 ? ("web " + port) : "无网页端口");
             StopTap();
             if (screen != null) screen.Clear();
             if (termView != null) termView.Invalidate();
