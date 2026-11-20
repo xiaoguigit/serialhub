@@ -404,7 +404,7 @@ namespace SerialWeb
                 }
                 if (method == "GET" && path == "/api/stream")
                 {
-                    ServeSse(stream);
+                    ServeSse(stream, QueryValue(rawPath, "hist") != "0");
                     return;
                 }
                 if (method == "POST" && path == "/api/send")
@@ -513,7 +513,7 @@ namespace SerialWeb
 
         // ---------------------------------------------------------------- sse
 
-        private static void ServeSse(Stream stream)
+        private static void ServeSse(Stream stream, bool replayHistory)
         {
             string head = "HTTP/1.1 200 OK\r\n" +
                           "Content-Type: text/event-stream; charset=utf-8\r\n" +
@@ -535,9 +535,12 @@ namespace SerialWeb
             try
             {
                 c.Send(": hello\n\n");
-                foreach (byte[] hb in RecentSnapshot())
+                if (replayHistory)
                 {
-                    c.Send("event: hist\ndata: " + Convert.ToBase64String(hb) + "\n\n");
+                    foreach (byte[] hb in RecentSnapshot())
+                    {
+                        c.Send("event: hist\ndata: " + Convert.ToBase64String(hb) + "\n\n");
+                    }
                 }
                 while (true)
                 {

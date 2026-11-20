@@ -41,6 +41,8 @@ namespace SerialHubUi
         private Thread tapThread;
         private volatile bool tapRun;
         private volatile int tapWebPort;
+        private int tapGeneration;
+        private readonly object tapGate = new object();
         private readonly object tapWriteLock = new object();
 
         private System.Windows.Forms.Timer timer;
@@ -672,7 +674,7 @@ namespace SerialHubUi
                 var p = profiles.Find(x => x.Section == sec);
                 if (p == null) { wanted.Remove(sec); continue; }
                 ProfileRunner r;
-                bool alive = runners.TryGetValue(sec, out r) && r != null && r.IsRunning;
+                bool alive = runners.TryGetValue(sec, out r) && r != null && r.IsHealthy;
                 if (alive) continue;
 
                 DateTime due;
@@ -729,17 +731,25 @@ namespace SerialHubUi
 
         private void StartTap()
         {
-            if (tapRun) return;
-            tapRun = true;
-            tapThread = new Thread(TapLoop);
-            tapThread.IsBackground = true;
-            tapThread.Start();
+            lock (tapGate)
+            {
+                if (tapRun) return;
+                tapRun = true;
+                tapGeneration++;
+                tapThread = new Thread(TapLoop);
+                tapThread.IsBackground = true;
+                tapThread.Start();
+            }
         }
 
         private void StopTap()
         {
-            if (!tapRun) return;
-            tapRun = false;
+            lock (tapGate)
+            {
+                if (!tapRun) return;
+                tapRun = false;
+                tapGeneration++;
+            }
             try { if (tap != null) tap.Close(); } catch { }
             tap = null;
             SetTapLabel("未连接", false);
@@ -758,7 +768,9 @@ namespace SerialHubUi
 
         private void TapLoop()
         {
-            while (tapRun)
+            int generation = tapGeneration;
+            bool firstConnect = true;
+            while (tapRun && generation == tapGeneration)
             {
                 int port = tapWebPort;
                 TcpClient c = null;
@@ -771,7 +783,7 @@ namespace SerialHubUi
                     tap = c;
                     NetworkStream s = c.GetStream();
                     s.ReadTimeout = 700;
-                    string req = "GET /api/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n";
+                    string req = "GET /api/stream?hist=0 HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n";
                     byte[] rb = Encoding.ASCII.GetBytes(req);
                     s.Write(rb, 0, rb.Length); s.Flush();
 
@@ -779,20 +791,40 @@ namespace SerialHubUi
                     while (true)
                     {
                         int hb;
-                        try { hb = s.ReadByte(); } catch (IOException) { continue; }
+                        try { hb = s.ReadByte(); }
+                        catch (IOException io) { if (IsTimeout(io)) continue; throw; }
+                        catch (ObjectDisposedException) { throw new IOException("closed"); }
                         if (hb < 0) throw new IOException("closed");
                         head.Append((char)hb);
                         if (head.Length >= 4 && head.ToString().EndsWith("\r\n\r\n")) break;
                         if (head.Length > 8192) throw new IOException("bad header");
                     }
-                    try { BeginInvoke(new Action(delegate { SetTapLabel("已连接 · 实时显示收发", true); })); } catch { }
+                    bool reconnected = !firstConnect;
+                    firstConnect = false;
+                    try
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            SetTapLabel("已连接 · 实时显示收发", true);
+                            bool hadContent = screen != null && screen.Render().Trim().Length > 0;
+                            if (reconnected || hadContent)
+                            {
+                                if (screen != null) screen.Clear();
+                                if (termView != null) termView.Invalidate();
+                                AppendData(Encoding.UTF8.GetBytes("[SerialHub] 已重新连接，屏幕从当前状态重新开始\r\n"));
+                            }
+                        }));
+                    }
+                    catch { }
 
                     var line = new StringBuilder();
                     string ev = "";
                     while (tapRun && port == tapWebPort)
                     {
                         int b;
-                        try { b = s.ReadByte(); } catch (IOException) { continue; }
+                        try { b = s.ReadByte(); }
+                        catch (IOException io) { if (IsTimeout(io)) continue; else break; }
+                        catch (ObjectDisposedException) { break; }
                         if (b < 0) break;
                         if (b == '\n')
                         {
@@ -804,6 +836,7 @@ namespace SerialHubUi
                             {
                                 byte[] data;
                                 try { data = Convert.FromBase64String(ln.Substring(6)); } catch { continue; }
+                                if (ev == "hist") continue;          // never replay history into the screen
                                 bool isTx = ev == "tx";
                                 if (isTx && !(chkShowTx != null && chkShowTx.Checked)) continue;
                                 byte[] copy = data;
@@ -827,6 +860,12 @@ namespace SerialHubUi
                 }
                 Thread.Sleep(600);
             }
+        }
+
+        private static bool IsTimeout(IOException ex)
+        {
+            var se = ex.InnerException as SocketException;
+            return se != null && se.SocketErrorCode == SocketError.TimedOut;
         }
 
         private void EnsureScreen()

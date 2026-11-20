@@ -330,6 +330,17 @@ namespace SerialHubUi
         public Process Web;
         public bool IsRunning { get { return Hub != null && !Hub.HasExited; } }
 
+        /// <summary>Hub alive and, when enabled, the web gateway alive too.</summary>
+        public bool IsHealthy
+        {
+            get
+            {
+                if (!IsRunning) return false;
+                if (Web == null) return true;          // web disabled for this profile
+                return !Web.HasExited;
+            }
+        }
+
         public static ProfileRunner Start(Profile p, string webRoot, string logDir)
         {
             if (!File.Exists(Paths.HubExe)) throw new IOException("missing " + Paths.HubExe);

@@ -168,60 +168,65 @@ namespace SerialHubUi
             }
         }
 
+        private readonly Decoder utf8 = Encoding.UTF8.GetDecoder();
+        private char[] decodeBuf = new char[8192];
+
         public void Feed(byte[] data)
         {
-            for (int i = 0; i < data.Length; i++)
-            {
-                byte b = data[i];
-                char ch = (char)b;
-                if (state == 0)
-                {
-                    if (b == 27) { state = 1; csi.Length = 0; }
-                    else if (b == 13) cx = 0;
-                    else if (b == 10) NewLine();
-                    else if (b == 8) { if (cx > 0) cx--; }
-                    else if (b == 9) cx = Math.Min(Cols - 1, (cx / 8 + 1) * 8);
-                    else if (b == 7) { }
-                    else if (b >= 32 && b != 127) Put(ch);
-                }
-                else if (state == 1)
-                {
-                    if (ch == '[') { state = 2; csi.Length = 0; }
-                    else if (ch == ']') state = 3;
-                    else if (ch == '(' || ch == ')') state = 4;
-                    else state = 0;
-                }
-                else if (state == 2)
-                {
-                    if (b >= 0x40 && b <= 0x7e)
-                    {
-                        string[] parts = csi.ToString().Split(';');
-                        int[] p = new int[parts.Length];
-                        for (int k = 0; k < parts.Length; k++)
-                        {
-                            int v;
-                            int.TryParse(parts[k], out v);
-                            p[k] = v;
-                        }
-                        Csi(p, ch);
-                        state = 0; csi.Length = 0;
-                    }
-                    else
-                    {
-                        if (csi.Length < 32) csi.Append(ch); else { state = 0; csi.Length = 0; }
-                    }
-                }
-                else if (state == 3)
-                {
-                    if (b == 7 || b == 27) state = 0;
-                }
-                else if (state == 4)
-                {
-                    state = 0;
-                }
-            }
+            if (decodeBuf.Length < data.Length + 8) decodeBuf = new char[data.Length + 64];
+            int n = utf8.GetChars(data, 0, data.Length, decodeBuf, 0);
+            for (int i = 0; i < n; i++) FeedChar(decodeBuf[i]);
         }
 
+        private void FeedChar(char ch)
+        {
+            int b = ch;
+            if (state == 0)
+            {
+                if (b == 27) { state = 1; csi.Length = 0; }
+                else if (b == 13) cx = 0;
+                else if (b == 10) NewLine();
+                else if (b == 8) { if (cx > 0) cx--; }
+                else if (b == 9) cx = Math.Min(Cols - 1, (cx / 8 + 1) * 8);
+                else if (b == 7) { }
+                else if (b >= 32 && b != 127) Put(ch);
+            }
+            else if (state == 1)
+            {
+                if (ch == '[') { state = 2; csi.Length = 0; }
+                else if (ch == ']') state = 3;
+                else if (ch == '(' || ch == ')') state = 4;
+                else state = 0;
+            }
+            else if (state == 2)
+            {
+                if (b >= 0x40 && b <= 0x7e)
+                {
+                    string[] parts = csi.ToString().Split(';');
+                    int[] p = new int[parts.Length];
+                    for (int k = 0; k < parts.Length; k++)
+                    {
+                        int v;
+                        int.TryParse(parts[k], out v);
+                        p[k] = v;
+                    }
+                    Csi(p, ch);
+                    state = 0; csi.Length = 0;
+                }
+                else
+                {
+                    if (csi.Length < 32) csi.Append(ch); else { state = 0; csi.Length = 0; }
+                }
+            }
+            else if (state == 3)
+            {
+                if (b == 7 || b == 27) state = 0;
+            }
+            else if (state == 4)
+            {
+                state = 0;
+            }
+        }
         public string Line(int y)
         {
             if (y < 0 || y >= Rows) return "";
