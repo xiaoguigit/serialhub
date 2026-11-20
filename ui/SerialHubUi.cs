@@ -28,7 +28,8 @@ namespace SerialHubUi
         private ListView list;
 
         private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnEdit;
-        private Label lblSummary;
+        private Label lblSummary, lblUrl;
+        private Button btnCopyUrl, btnOpenUrl;
         private Label lblHint, lblTap;
         private GroupBox gbMon;
         private TextBox txtActions;
@@ -67,6 +68,12 @@ namespace SerialHubUi
             BackColor = Color.FromArgb(248, 249, 251);
 
             BuildUi();
+            KeyPreview = true;
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Control && e.Shift && e.KeyCode == Keys.C) { CopySelectedUrl(); e.Handled = true; }
+                else if (e.Control && e.Shift && e.KeyCode == Keys.O) { OpenSelectedWeb(); e.Handled = true; }
+            };
             SaveProfiles();
             RefreshList(0);
             LoadSelected();
@@ -123,30 +130,50 @@ namespace SerialHubUi
 
             var gbSet = new GroupBox();
             gbSet.Text = "选中端口的设置";
-            gbSet.SetBounds(12, 222, 956, 104);
+            gbSet.SetBounds(12, 222, 956, 118);
             gbSet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbSet);
 
             lblSummary = new Label();
-            lblSummary.SetBounds(16, 26, 640, 46);
+            lblSummary.SetBounds(16, 22, 660, 26);
             lblSummary.Font = new Font("Consolas", 10F);
             lblSummary.ForeColor = Color.FromArgb(32, 38, 46);
             lblSummary.Text = "-";
             gbSet.Controls.Add(lblSummary);
 
-            btnEdit = MakeButton("编辑端口…", 690, 26, 110, 30);
+            btnEdit = MakeButton("编辑端口…", 690, 20, 110, 30);
             btnEdit.Click += delegate { EditSelected(); };
             gbSet.Controls.Add(btnEdit);
 
-            lblHint = MakeLabel("", 16, 70);
+            lblUrl = new Label();
+            lblUrl.SetBounds(16, 58, 560, 22);
+            lblUrl.Font = new Font("Consolas", 9.5F);
+            lblUrl.ForeColor = Color.FromArgb(31, 111, 235);
+            lblUrl.Text = "-";
+            lblUrl.AutoEllipsis = true;
+            lblUrl.Cursor = Cursors.Hand;
+            lblUrl.Click += delegate { OpenSelectedWeb(); };
+            gbSet.Controls.Add(lblUrl);
+
+            btnCopyUrl = MakeButton("复制地址", 600, 56, 90, 26);
+            btnCopyUrl.Click += delegate { CopySelectedUrl(); };
+            gbSet.Controls.Add(btnCopyUrl);
+            btnCopyUrl.BringToFront();
+
+            btnOpenUrl = MakeButton("打开", 696, 56, 90, 26);
+            btnOpenUrl.Click += delegate { OpenSelectedWeb(); };
+            gbSet.Controls.Add(btnOpenUrl);
+            btnOpenUrl.BringToFront();
+
+            lblHint = MakeLabel("", 16, 88);
             lblHint.AutoSize = false;
-            lblHint.SetBounds(16, 68, 920, 20);
+            lblHint.SetBounds(16, 86, 920, 20);
             lblHint.ForeColor = Color.FromArgb(110, 118, 129);
             gbSet.Controls.Add(lblHint);
 
             gbMon = new GroupBox();
             gbMon.Text = "监视";
-            gbMon.SetBounds(12, 332, 956, 380);
+            gbMon.SetBounds(12, 346, 956, 366);
             gbMon.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbMon);
 
@@ -389,6 +416,12 @@ namespace SerialHubUi
                                   "   TCP " + p.TcpPort +
                                   "   Web " + (p.EnableWeb ? p.WebPort.ToString() : "关");
 
+            if (lblUrl != null)
+            {
+                string webUrl = WebUrl(p);
+                lblUrl.Text = webUrl ?? "（该端口未启用网页监控，可在「编辑端口…」里设置 Web 端口）";
+                lblUrl.ForeColor = webUrl != null ? Color.FromArgb(31, 111, 235) : Color.FromArgb(120, 126, 136);
+            }
             SwitchTap(p);
             LoadLog(p);
             UpdateMonitorTitle();
@@ -401,6 +434,49 @@ namespace SerialHubUi
             return p.Port + " " + p.Baud + " " + p.Data + p.Parity + p.StopBits + " flow=" + p.Flow
                  + " tcp=" + p.TcpPort + " web=" + (p.EnableWeb ? p.WebPort.ToString() : "off");
         }
+
+        private static string LocalIp()
+        {
+            try
+            {
+                foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                    foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        string ip = ua.Address.ToString();
+                        if (ip.StartsWith("169.254.")) continue;
+                        return ip;
+                    }
+                }
+            }
+            catch { }
+            return "127.0.0.1";
+        }
+
+        private static string WebUrl(Profile p)
+        {
+            if (p == null || !p.EnableWeb) return null;
+            string url = "http://" + LocalIp() + ":" + p.WebPort + "/";
+            if (!string.IsNullOrEmpty(HubConfig.Token))
+                url += "?token=" + Uri.EscapeDataString(HubConfig.Token);
+            return url;
+        }
+
+        private void CopySelectedUrl()
+        {
+            var p = Selected;
+            string url = WebUrl(p);
+            if (url == null) { lblHint.Text = "该端口未启用网页监控"; lblHint.ForeColor = Color.FromArgb(198, 40, 40); return; }
+            try { Clipboard.SetText(url); }
+            catch { try { System.Threading.Thread.Sleep(120); Clipboard.SetText(url); } catch { } }
+            lblHint.Text = "已复制：" + url;
+            lblHint.ForeColor = Color.FromArgb(35, 134, 54);
+            Action("复制地址", (p != null ? p.Section + " " : "") + url);
+        }
+
 
         private void EditSelected()
         {
