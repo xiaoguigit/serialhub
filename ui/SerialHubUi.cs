@@ -33,6 +33,11 @@ namespace SerialHubUi
         private Label lblHint, lblTap;
         private GroupBox gbMon;
         private TextBox txtActions;
+        private sealed class LogChunk { public DateTime At; public byte[] Data; }
+        private readonly List<LogChunk> logChunks = new List<LogChunk>();
+        private long logBytes;
+        private const long LogLimit = 8L * 1024 * 1024;
+        private Button btnExportLog;
         private TabPage pageActions;
         private TabControl tabs;
         private TermView termView;
@@ -207,9 +212,13 @@ namespace SerialHubUi
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
-            var btnClear = MakeButton("清空", 360, 3, 56, 22);
-            btnClear.Click += delegate { if (screen != null) screen.Clear(); if (termView != null) termView.Invalidate(); };
+            var btnClear = MakeButton("清空", 456, 3, 56, 22);
+            btnClear.Click += delegate { if (screen != null) screen.Clear(); if (termView != null) termView.Invalidate(); logChunks.Clear(); logBytes = 0; Action("清空数据", "屏幕与导出缓冲"); };
             dataBar.Controls.Add(btnClear);
+
+            btnExportLog = MakeButton("导出日志…", 518, 3, 92, 22);
+            btnExportLog.Click += delegate { ExportLog(); };
+            dataBar.Controls.Add(btnExportLog);
 
             var sendBar = new Panel();
             sendBar.Dock = DockStyle.Bottom;
@@ -465,6 +474,108 @@ namespace SerialHubUi
             return url;
         }
 
+        private static readonly System.Text.RegularExpressions.Regex AnsiRe =
+            new System.Text.RegularExpressions.Regex(@"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private void ExportLog()
+        {
+            var p = Selected;
+            if (logChunks.Count == 0)
+            {
+                lblHint.Text = "还没有接收到数据，先启动端口或刷新一下";
+                lblHint.ForeColor = Color.FromArgb(198, 40, 40);
+                return;
+            }
+
+            string autoPath = Environment.GetEnvironmentVariable("SERIALHUB_EXPORT");
+            if (!string.IsNullOrEmpty(autoPath))
+            {
+                int mode = 1;
+                int.TryParse(Environment.GetEnvironmentVariable("SERIALHUB_EXPORT_MODE") ?? "1", out mode);
+                WriteLogFile(autoPath, mode, p);
+                return;
+            }
+
+            var dlg = new SaveFileDialog();
+            dlg.Title = "导出串口日志";
+            dlg.FileName = "SerialHub-" + (p != null ? p.Name : "port") + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            dlg.Filter = "文本日志 (*.log)|*.log|带时间戳 (*.log)|*.log|原始字节 (*.bin)|*.bin";
+            dlg.FilterIndex = 1;
+            dlg.AddExtension = true;
+            if (dlg.ShowDialog(this) != DialogResult.OK) { Action("导出取消", dlg.FileName); return; }
+
+            WriteLogFile(dlg.FileName, dlg.FilterIndex, p);
+        }
+
+        private void WriteLogFile(string path, int mode, Profile p)
+        {
+            try
+            {
+                byte[] payload;
+                if (mode == 3)
+                {
+                    using (var ms = new MemoryStream())
+                    {
+                        foreach (var c in logChunks) ms.Write(c.Data, 0, c.Data.Length);
+                        payload = ms.ToArray();
+                    }
+                    File.WriteAllBytes(path, payload);
+                }
+                else
+                {
+                    bool stamps = mode == 2;
+                    var sb = new StringBuilder();
+                    sb.Append("# SerialHub 串口日志").Append(Environment.NewLine);
+                    sb.Append("# 端口: ").Append(p != null ? p.Desc : "?").Append(Environment.NewLine);
+                    sb.Append("# 导出时间: ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append(Environment.NewLine);
+                    if (stamps) sb.Append("# 时间戳按接收批次标注").Append(Environment.NewLine);
+                    sb.Append("# ----").Append(Environment.NewLine);
+
+                    // concatenate first so lines split across chunks stay intact
+                    var text = new StringBuilder();
+                    var marks = new List<KeyValuePair<int, DateTime>>();
+                    foreach (var c in logChunks)
+                    {
+                        marks.Add(new KeyValuePair<int, DateTime>(text.Length, c.At));
+                        string part = AnsiRe.Replace(Encoding.UTF8.GetString(c.Data), "");
+                        text.Append(part.Replace("\r\n", "\n").Replace("\r", "\n"));
+                    }
+
+                    string all = text.ToString();
+                    if (!stamps) { sb.Append(all); }
+                    else
+                    {
+                        int lineStart = 0;
+                        while (lineStart <= all.Length)
+                        {
+                            int nl = all.IndexOf((char)10, lineStart);
+                            int lineEnd = nl < 0 ? all.Length : nl;
+                            string line = all.Substring(lineStart, lineEnd - lineStart);
+                            if (line.Length > 0)
+                            {
+                                DateTime at = marks.Count > 0 ? marks[0].Value : DateTime.Now;
+                                foreach (var m in marks) { if (m.Key <= lineStart) at = m.Value; else break; }
+                                sb.Append(at.ToString("HH:mm:ss.fff ")).Append(line).Append(Environment.NewLine);
+                            }
+                            if (nl < 0) break;
+                            lineStart = nl + 1;
+                        }
+                    }
+                    payload = new UTF8Encoding(true).GetBytes(sb.ToString());
+                    File.WriteAllBytes(path, payload);
+                }
+                lblHint.Text = "已导出 " + payload.Length + " 字节 → " + path;
+                lblHint.ForeColor = Color.FromArgb(35, 134, 54);
+                Action("导出日志", (p != null ? p.Section + " " : "") + payload.Length + " bytes -> " + path);
+            }
+            catch (Exception ex)
+            {
+                lblHint.Text = "导出失败：" + ex.Message;
+                lblHint.ForeColor = Color.FromArgb(198, 40, 40);
+                Action("导出失败", ex.Message);
+            }
+        }
         private void CopySelectedUrl()
         {
             var p = Selected;
@@ -987,6 +1098,16 @@ namespace SerialHubUi
 
         private void AppendData(byte[] b)
         {
+            if (b != null && b.Length > 0)
+            {
+                logChunks.Add(new LogChunk { At = DateTime.Now, Data = b });
+                logBytes += b.Length;
+                while (logBytes > LogLimit && logChunks.Count > 1)
+                {
+                    logBytes -= logChunks[0].Data.Length;
+                    logChunks.RemoveAt(0);
+                }
+            }
             EnsureScreen();
             if (screen == null) return;
             screen.Feed(b);

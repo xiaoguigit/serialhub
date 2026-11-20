@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     Bump the semantic version, update VERSION + CHANGELOG, optionally tag.
 
