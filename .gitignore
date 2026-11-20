@@ -1,4 +1,4 @@
-# runtime state
+﻿# runtime state
 logs/
 dist/
 .setup/
@@ -16,3 +16,5 @@ desktop.ini
 *.tmp
 __pycache__/
 *.pyc
+# generated at runtime by the panel
+web/ports.json

@@ -1,1 +1,0 @@
-{"version":"1.1.0","updated":"2026-11-20T09:53:07+08:00","auth":false,"ports":[{"section":"com1","name":"COM1","serial":"COM1 115200 8n1","tcp":2101,"web":8080,"running":false}]}
