@@ -342,7 +342,8 @@ namespace SerialHubUi
             foreach (var p in profiles)
             {
                 var it = new ListViewItem(p.Name);
-                it.SubItems.Add(p.Port);
+                bool present = p.Port.Length > 0 && Array.IndexOf(DetectedPorts(), p.Port) >= 0;
+                it.SubItems.Add(p.Port.Length == 0 ? "(未选择)" : (present ? p.Port : p.Port + "  ⚠"));
                 it.SubItems.Add(p.Baud.ToString());
                 it.SubItems.Add(p.TcpPort.ToString());
                 it.SubItems.Add(p.EnableWeb ? p.WebPort.ToString() : "-");
@@ -378,6 +379,17 @@ namespace SerialHubUi
             }
             catch { }
             return false;
+        }
+
+        private static string[] DetectedPorts()
+        {
+            try
+            {
+                string[] names = System.IO.Ports.SerialPort.GetPortNames();
+                Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+                return names;
+            }
+            catch { return new string[0]; }
         }
 
         private void RefreshPorts()
@@ -472,19 +484,43 @@ namespace SerialHubUi
 
         private void AddProfile()
         {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in profiles) if (!string.IsNullOrEmpty(x.Port)) used.Add(x.Port);
+
+            string pick = null;
+            foreach (string name in DetectedPorts())
+            {
+                if (!used.Contains(name)) { pick = name; break; }
+            }
+
             int n = profiles.Count + 1;
             var p = new Profile();
             p.Section = "com" + n;
             while (profiles.Exists(x => x.Section == p.Section)) { n++; p.Section = "com" + n; }
-            p.Name = "COM" + n;
-            p.Port = "COM" + n;
-            p.TcpPort = 2100 + n;
-            p.WebPort = 8079 + n;
+
+            p.Port = pick ?? "";
+            p.Name = pick ?? ("端口" + n);
+            p.TcpPort = NextFree(2101, x => x.TcpPort);
+            p.WebPort = NextFree(8080, x => x.WebPort);
+
             profiles.Add(p);
             SaveProfiles();
             RefreshList(profiles.Count - 1);
             LoadSelected();
-            WritePortsJson();
+
+            if (pick == null)
+            {
+                lblHint.Text = "没有检测到空闲串口，请在上面的「串口」里手动选择或输入";
+                lblHint.ForeColor = Color.FromArgb(198, 40, 40);
+                cmbPort.Focus();
+            }
+        }
+
+        private int NextFree(int start, Func<Profile, int> get)
+        {
+            int port = start;
+            while (profiles.Exists(x => get(x) == port)) port++;
+            return port;
         }
 
         private void RemoveProfile()
