@@ -40,15 +40,16 @@ Name: "autostart";   Description: "开机自动启动代理（注册 SerialHub �
 Source: "..\SerialHub.exe";   DestDir: "{app}"; Flags: ignoreversion
 Source: "..\VERSION";         DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md";       DestDir: "{app}"; Flags: ignoreversion
+Source: "..\CHANGELOG.md";    DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\使用说明.txt";      DestDir: "{app}"; Flags: ignoreversion
 Source: "..\serialhub.ps1";   DestDir: "{app}"; Flags: ignoreversion
 Source: "..\bin\hub4com.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\bin\serialweb.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\bin\com2tcp.bat"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\bin\com2tcp-rfc2217.bat"; DestDir: "{app}\bin"; Flags: ignoreversion
-Source: "..\web\index.html";  DestDir: "{app}\web"; Flags: ignoreversion
+Source: "..\web\*";           DestDir: "{app}\web"; Flags: ignoreversion skipifsourcedoesntexist; Excludes: "*.cs,ports.json"
 Source: "..\clients\*";       DestDir: "{app}\clients"; Flags: ignoreversion
-Source: "..\etc\serialhub.ini"; DestDir: "{app}\etc"; Flags: ignoreversion
+Source: "..\etc\serialhub.ini"; DestDir: "{app}\etc"; Flags: ignoreversion uninsneveruninstall
 Source: "..\docs\*";          DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\tools\*";         DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__\*,*.pyc"
 
