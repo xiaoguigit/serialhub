@@ -384,11 +384,10 @@ namespace SerialHubUi
             var p = Selected;
             if (p == null) { if (lblSummary != null) lblSummary.Text = "-"; return; }
             if (lblSummary != null)
-                lblSummary.Text = p.Port + "  " + p.Baud + " " + p.Data + p.Parity + p.StopBits +
-                                  "  流控:" + (p.Flow == "cts" ? "CTS" : "无") +
-                                  "  TCP " + p.TcpPort +
-                                  "  Web " + (p.EnableWeb ? p.WebPort.ToString() : "关") +
-                                  "  （" + p.Section + "）";
+                lblSummary.Text = p.Port + "    " + p.Baud + " " + p.Data + p.Parity + p.StopBits +
+                                  "   流控 " + (p.Flow == "cts" ? "CTS" : "无") +
+                                  "   TCP " + p.TcpPort +
+                                  "   Web " + (p.EnableWeb ? p.WebPort.ToString() : "关");
 
             SwitchTap(p);
             LoadLog(p);
@@ -832,7 +831,8 @@ namespace SerialHubUi
                     {
                         BeginInvoke(new Action(delegate
                         {
-                            SetTapLabel("已连接 · 实时显示收发", true);
+                            var curSel = Selected;
+                            SetTapLabel(curSel != null ? "已连接 · " + curSel.Name : "已连接", true);
                             bool hadContent = screen != null && screen.Render().Trim().Length > 0;
                             if (reconnected || hadContent)
                             {
