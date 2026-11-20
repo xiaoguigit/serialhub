@@ -2,7 +2,7 @@
 # Reliable page screenshot through CDP (waits, optionally runs JS, then captures).
 param(
     [string]$Url = 'http://127.0.0.1:8080/',
-    [string]$Out = 'C:\serialhub\docs\shot.png',
+    [string]$Out = '',
     [int]$Width = 1440,
     [int]$Height = 860,
     [int]$WaitMs = 3500,
@@ -12,8 +12,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+if (-not $Out) { $Out = Join-Path $Root 'docs\shot.png' }
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-$profile = "C:\serialhub\logs\ep-shot-$Port"
+$profile = Join-Path $Root "logs\ep-shot-$Port"
 $proc = Start-Process $edge -ArgumentList @(
     '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
     "--window-size=$Width,$Height", "--remote-debugging-port=$Port",

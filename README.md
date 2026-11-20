@@ -689,10 +689,16 @@ Remove-Item C:\serialhub -Recurse -Force     # 彻底清理
 
 ---
 
-## 13. 已知限制
+## 13. 许可证
 
-1. hub4com 是 2008-2014 年的项目（2.1.0.0 为最后版本），已锁定版本不再升级。
-2. 无鉴权 / 无 TLS；监控页也没有登录（内网使用）。
-3. 客户端槽位启动时固定，增减需改 `max_clients` 后 `restart`。
+- SerialHub 自研的控制面板、Web 网关、脚本、网页、CLI、MCP、文档和测试采用 [MIT License](LICENSE)。
+- 串口转发引擎 hub4com 属于 com0com 项目，Copyright (c) Vyacheslav Frolov，采用 `GPL-2.0-or-later`；MIT License 不覆盖该第三方组件。
+- 第三方来源、版本、校验值和二进制再分发要求见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。发布包含 `hub4com.exe` 的安装包或绿色包时，必须同时满足 GPL 的许可证与对应源码提供要求。
+
+## 14. 已知限制
+
+1. hub4com 是较早期的项目（当前锁定 2.1.0.0），升级前需要重新验证串口和 TCP 广播行为。
+2. Web 页面/API 支持可选 token，但原始 TCP 端口没有鉴权和 TLS；只应在可信内网使用，不要映射到公网。
+3. 客户端槽位启动时固定，增减需修改配置后重启对应端口。
 4. 独占串口是有意行为，与任何其他串口软件互斥。
 5. 监控页每 3 秒轮询一次状态；SSE 断线会自动重连（页面显示 reconnecting）。

@@ -21,6 +21,7 @@ namespace SerialHubUi
         public static readonly string WebExe = Root + @"\bin\serialweb.exe";
         public static readonly string WebRoot = Root + @"\web";
         public static readonly string LogDir = Root + @"\logs";
+        public static readonly string PortsJson = LogDir + @"\ports.json";
         public static readonly string Log = LogDir + @"\hub4com.log";
         public static readonly string WebLog = LogDir + @"\serialweb.log";
         public static readonly string BuildInfo = ReadBuildInfo();
@@ -291,32 +292,38 @@ namespace SerialHubUi
     /// <summary>Shared files the web gateways serve (ports catalogue).</summary>
     internal static class HubFiles
     {
-        public static void WritePortsJson(List<Profile> profiles, string webRoot, string version)
+        public static void WritePortsJson(List<Profile> profiles, string path, string version)
         {
-            try
+            var sb = new StringBuilder();
+            sb.Append("{\"version\":\"").Append(Escape(version)).Append("\",\"updated\":\"")
+              .Append(DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"))
+              .Append("\",\"auth\":").Append(string.IsNullOrEmpty(HubConfig.Token) ? "false" : "true")
+              .Append(",\"ports\":[");
+            for (int i = 0; i < profiles.Count; i++)
             {
-                var sb = new StringBuilder();
-                sb.Append("{\"version\":\"").Append(version).Append("\",\"updated\":\"")
-                  .Append(DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"))
-                  .Append("\",\"auth\":").Append(string.IsNullOrEmpty(HubConfig.Token) ? "false" : "true")
-                  .Append(",\"ports\":[");
-                for (int i = 0; i < profiles.Count; i++)
-                {
-                    var p = profiles[i];
-                    if (i > 0) sb.Append(',');
-                    sb.Append("{\"section\":\"").Append(p.Section)
-                      .Append("\",\"name\":\"").Append(p.Name)
-                      .Append("\",\"serial\":\"").Append(p.Desc)
-                      .Append("\",\"tcp\":").Append(p.TcpPort)
-                      .Append(",\"web\":").Append(p.EnableWeb ? p.WebPort : 0)
-                      .Append(",\"running\":").Append(IsListening(p.TcpPort) ? "true" : "false")
-                      .Append('}');
-                }
-                sb.Append("]}");
-                Directory.CreateDirectory(webRoot);
-                File.WriteAllText(Path.Combine(webRoot, "ports.json"), sb.ToString(), new UTF8Encoding(false));
+                var p = profiles[i];
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"section\":\"").Append(Escape(p.Section))
+                  .Append("\",\"name\":\"").Append(Escape(p.Name))
+                  .Append("\",\"serial\":\"").Append(Escape(p.Desc))
+                  .Append("\",\"tcp\":").Append(p.TcpPort)
+                  .Append(",\"web\":").Append(p.EnableWeb ? p.WebPort : 0)
+                  .Append(",\"running\":").Append(IsListening(p.TcpPort) ? "true" : "false")
+                  .Append('}');
             }
-            catch { }
+            sb.Append("]}");
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string temp = path + ".tmp";
+            File.WriteAllText(temp, sb.ToString(), new UTF8Encoding(false));
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        }
+
+        private static string Escape(string value)
+        {
+            return (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("\r", "\\r").Replace("\n", "\\n");
         }
 
         public static bool IsListening(int port)
@@ -399,6 +406,7 @@ namespace SerialHubUi
                 w.Append("--upstream 127.0.0.1:").Append(p.TcpPort).Append(' ');
                 w.Append("--serial \"").Append(p.Desc).Append("\" ");
                 w.Append("--webroot \"").Append(webRoot).Append("\" ");
+                w.Append("--ports \"").Append(Paths.PortsJson).Append("\" ");
                 w.Append("--log \"").Append(Path.Combine(logDir, "serialweb-" + p.Section + ".log")).Append('"');
                 if (!string.IsNullOrEmpty(HubConfig.Token))
                     w.Append(" --token \"").Append(HubConfig.Token).Append('"');

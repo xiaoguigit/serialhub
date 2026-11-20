@@ -125,6 +125,10 @@ Step 'package sanity' {
     $names = $z.Entries | ForEach-Object { $_.FullName }
     if (-not ($names -like 'tools\serialhub_mcp.py')) { $z.Dispose(); throw 'zip lacks tools\serialhub_mcp.py' }
     if (-not ($names -like 'web\hub.html')) { $z.Dispose(); throw 'zip lacks web\hub.html' }
+    if (-not ($names -contains 'LICENSE')) { $z.Dispose(); throw 'zip lacks MIT LICENSE' }
+    if (-not ($names -contains 'THIRD_PARTY_NOTICES.md')) { $z.Dispose(); throw 'zip lacks third-party notices' }
+    if (-not ($names -like 'licenses\GPL-2.0.txt')) { $z.Dispose(); throw 'zip lacks GPL-2.0 text' }
+    if (-not ($names -like 'licenses\hub4com-2.1.0.0-source.zip')) { $z.Dispose(); throw 'zip lacks matching hub4com source' }
     $z.Dispose()
     Write-Host ("  installer {0:N0} KB, portable {1:N0} KB" -f ($setup.Length / 1kb), ($zip.Length / 1kb))
 }

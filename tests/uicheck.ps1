@@ -6,8 +6,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-$profile = 'C:\serialhub\logs\ep-cdp'
+$profile = Join-Path $Root 'logs\ep-cdp'
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 $proc = Start-Process $edge -ArgumentList @(

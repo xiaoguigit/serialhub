@@ -7,7 +7,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$sseOut = 'C:\serialhub\logs\tx-sse.txt'
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$sseOut = Join-Path $Root 'logs\tx-sse.txt'
+$profile = Join-Path $Root 'logs\ep-tx'
 Remove-Item $sseOut -ErrorAction SilentlyContinue
 
 $curl = Start-Process curl.exe -ArgumentList @('-sN','--max-time','25', ($PageUrl + 'api/stream')) `
@@ -17,7 +19,7 @@ Start-Sleep -Seconds 1
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 $proc = Start-Process $edge -ArgumentList @(
     '--headless=new', '--no-sandbox', '--disable-gpu', "--window-size=1200,800",
-    "--remote-debugging-port=$DebugPort", '--user-data-dir=C:\serialhub\logs\ep-tx', $PageUrl) `
+    "--remote-debugging-port=$DebugPort", "--user-data-dir=$profile", $PageUrl) `
     -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 3
 

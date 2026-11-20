@@ -41,6 +41,10 @@ Source: "..\SerialHub.exe";   DestDir: "{app}"; Flags: ignoreversion
 Source: "..\VERSION";         DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md";       DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md";    DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\LICENSE";         DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\vendor\GPL-2.0.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\vendor\hub4com-2.1.0.0-source.zip"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\使用说明.txt";      DestDir: "{app}"; Flags: ignoreversion
 Source: "..\serialhub.ps1";   DestDir: "{app}"; Flags: ignoreversion
 Source: "..\bin\hub4com.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
@@ -54,6 +58,7 @@ Source: "..\docs\*";          DestDir: "{app}\docs"; Flags: ignoreversion skipif
 Source: "..\tools\*";         DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__\*,*.pyc"
 
 [Dirs]
+Name: "{app}\etc"; Permissions: users-modify
 Name: "{app}\logs"; Permissions: users-modify
 
 [Icons]
@@ -75,7 +80,6 @@ Filename: "{app}\SerialHub.exe"; Description: "立即运行 SerialHub 控制面�
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\serialhub.ps1"" autostart off"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
-Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SerialHub.exe /im hub4com.exe /im serialweb.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillApps"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 2101-2200"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw2101"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub TCP 8080-8200"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw8080"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub Web TCP 8080"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw8080b"

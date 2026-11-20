@@ -6,11 +6,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+$profile = Join-Path $Root 'logs\ep-txpage'
 $uniq = 'TXCHK' + (Get-Random)
 $proc = Start-Process $edge -ArgumentList @(
     '--headless=new','--no-sandbox','--disable-gpu','--window-size=1200,800',
-    "--remote-debugging-port=$Port",'--user-data-dir=C:\serialhub\logs\ep-txpage',$PageUrl) `
+    "--remote-debugging-port=$Port","--user-data-dir=$profile",$PageUrl) `
     -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 3
 

@@ -32,6 +32,15 @@ function Test-Admin {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Stop-TargetProcesses {
+    $prefix = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
+    Get-Process SerialHub, hub4com, serialweb -ErrorAction SilentlyContinue |
+        Where-Object {
+            try { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+            catch { $false }
+        } | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 # ---------------------------------------------------------------- elevation
 if (-not (Test-Admin)) {
     Log '需要管理员权限，正在申请提权（如果弹出 UAC 请点"是"）…'
@@ -62,20 +71,25 @@ Log ("目标   : $InstallDir")
 
 try {
     # stop a running instance
-    Get-Process SerialHub, hub4com, serialweb -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-TargetProcesses
     Start-Sleep -Milliseconds 500
 
     # copy payload
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    $include = @('SerialHub.exe', 'VERSION', 'README.md', '使用说明.txt', 'serialhub.ps1',
-                 'bin', 'web', 'clients', 'etc', 'docs')
+    $include = @('SerialHub.exe', 'VERSION', 'README.md', 'CHANGELOG.md', 'LICENSE',
+                 'THIRD_PARTY_NOTICES.md', '使用说明.txt', 'serialhub.ps1',
+                 'bin', 'web', 'clients', 'etc', 'docs', 'tools')
     foreach ($item in $include) {
         $src = Join-Path $Source $item
         if (-not (Test-Path $src)) { Log "跳过（源中不存在）: $item"; continue }
         Copy-Item $src -Destination $InstallDir -Recurse -Force
     }
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'logs') | Out-Null
+    $licenseDir = Join-Path $InstallDir 'licenses'
+    New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+    $licenseSource = if (Test-Path (Join-Path $Source 'licenses')) { Join-Path $Source 'licenses' } else { Join-Path $Source 'vendor' }
+    Copy-Item (Join-Path $licenseSource 'GPL-2.0.txt') $licenseDir -Force
+    Copy-Item (Join-Path $licenseSource 'hub4com-2.1.0.0-source.zip') $licenseDir -Force
     Get-ChildItem (Join-Path $InstallDir 'web') -Filter *.cs -ErrorAction SilentlyContinue | Remove-Item -Force
     Log '文件已复制'
 

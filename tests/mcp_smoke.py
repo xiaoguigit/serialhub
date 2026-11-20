@@ -3,8 +3,9 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
-MCP = r"C:\serialhub\tools\serialhub_mcp.py"
+MCP = str(Path(__file__).resolve().parents[1] / "tools" / "serialhub_mcp.py")
 
 
 def main() -> int:

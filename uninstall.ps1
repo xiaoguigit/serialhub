@@ -24,6 +24,15 @@ function Test-Admin {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Stop-TargetProcesses {
+    $prefix = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
+    Get-Process SerialHub, hub4com, serialweb -ErrorAction SilentlyContinue |
+        Where-Object {
+            try { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+            catch { $false }
+        } | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 if (-not (Test-Admin)) {
     Log '需要管理员权限，正在申请提权…'
     try {
@@ -39,8 +48,7 @@ if (-not (Test-Admin)) {
 
 Log '=== SerialHub 开始卸载 ==='
 try {
-    Get-Process SerialHub, hub4com, serialweb -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-TargetProcesses
     Start-Sleep -Milliseconds 600
 
     foreach ($t in @('SerialHub', 'SerialWeb')) {

@@ -158,12 +158,23 @@ function Get-WebArgs {
         '--listen', "0.0.0.0:$($Conf.WebPort)",
         '--upstream', "127.0.0.1:$($Conf.TcpPort)",
         '--serial', $desc,
+        '--webroot', (Join-Path $Root 'web'),
+        '--ports', (Join-Path $LogDir 'ports.json'),
         '--log', $WebLogFile
     )
 }
 
-function Get-HubProcess { Get-Process hub4com -ErrorAction SilentlyContinue }
-function Get-WebProcess { Get-Process serialweb -ErrorAction SilentlyContinue }
+function Get-RootProcess {
+    param([string]$Name, [string]$ExpectedPath)
+    $expected = $null
+    try { $expected = (Resolve-Path -LiteralPath $ExpectedPath -ErrorAction Stop).Path } catch { return @() }
+    @(Get-Process $Name -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and [string]::Equals($_.Path, $expected, [StringComparison]::OrdinalIgnoreCase) }
+        catch { $false }
+    })
+}
+function Get-HubProcess { Get-RootProcess 'hub4com' $Exe }
+function Get-WebProcess { Get-RootProcess 'serialweb' $WebExe }
 
 function Get-TaskInfo {
     param([string]$Name = $TaskName)
@@ -196,7 +207,7 @@ function Stop-Services {
     Get-HubProcess | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-WebProcess | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*serialhub.ps1*' -and $_.CommandLine -like '*run*' } |
+        Where-Object { $_.CommandLine -like ('*' + $PSCommandPath + '*') -and $_.CommandLine -like '* run*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 600
     Remove-Item -LiteralPath $StopFlag -Force -ErrorAction SilentlyContinue
@@ -246,16 +257,12 @@ function Register-Service {
 
 function Register-WebService {
     param($Conf)
-    if ($Conf.WebEnabled -ne 1) { return }
-    $wargs = (Get-WebArgs $Conf) -join ' '
-    $action = New-ScheduledTaskAction -Execute $WebExe -Argument $wargs -WorkingDirectory $Root
-    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $trigger = New-ScheduledTaskTrigger -AtStartup
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) `
-        -MultipleInstances IgnoreNew -StartWhenAvailable
-    Register-ScheduledTask -TaskName $WebTask -Action $action -Principal $principal -Trigger $trigger `
-        -Settings $settings -Description 'SerialHub: browser monitor gateway (serialweb)' -Force | Out-Null
+    # The SerialHub supervisor starts every hub4com + serialweb profile.
+    # Remove the legacy standalone gateway task to avoid a duplicate 8080 listener.
+    if (Get-TaskInfo $WebTask) {
+        Stop-ScheduledTask -TaskName $WebTask -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $WebTask -Confirm:$false -ErrorAction SilentlyContinue
+    }
 }
 
 function Add-Firewall {
@@ -340,7 +347,6 @@ switch ($Action) {
         }
         if (Get-TaskInfo $TaskName) {
             Start-ScheduledTask -TaskName $TaskName
-            if ($Conf.WebEnabled -eq 1 -and (Get-TaskInfo $WebTask)) { Start-ScheduledTask -TaskName $WebTask }
             Start-Sleep -Seconds 2
             if (Get-HubProcess) { Write-Host 'started (via scheduled tasks)' -ForegroundColor Green }
             else {
@@ -361,8 +367,7 @@ switch ($Action) {
                 else { Write-Host 'stop did not complete' -ForegroundColor Yellow }
             }
             else {
-                Get-HubProcess | Stop-Process -Force -ErrorAction SilentlyContinue
-                Get-WebProcess | Stop-Process -Force -ErrorAction SilentlyContinue
+                Stop-Services
                 Write-Host 'stopped'
             }
             return
@@ -394,7 +399,6 @@ switch ($Action) {
         Start-Sleep -Milliseconds 500
         if (Get-TaskInfo $TaskName) {
             Start-ScheduledTask -TaskName $TaskName
-            if ($Conf.WebEnabled -eq 1 -and (Get-TaskInfo $WebTask)) { Start-ScheduledTask -TaskName $WebTask }
             Start-Sleep -Seconds 2
             if (Get-HubProcess) { Write-Host 'restarted' -ForegroundColor Green }
         }
@@ -449,7 +453,6 @@ switch ($Action) {
                 if ($Conf.WebEnabled -eq 1) { Add-Firewall -Port $Conf.WebPort -Name ("SerialHub Web TCP {0}" -f $Conf.WebPort) }
                 Set-Content -LiteralPath $FlagFile -Value (Get-Date -Format 's') -Encoding ASCII
                 Start-ScheduledTask -TaskName $TaskName
-                if ($Conf.WebEnabled -eq 1) { Start-ScheduledTask -TaskName $WebTask }
                 Start-Sleep -Seconds 2
                 Write-Host 'autostart ON - starts at boot and restarts on failure' -ForegroundColor Green
             }
@@ -477,7 +480,7 @@ switch ($Action) {
         if (Get-HubProcess) { Write-Host ('installed and running, hub4com pid=' + (Get-HubProcess).Id) -ForegroundColor Green }
         else { Write-Host 'installed but hub4com not running yet - check: serialhub.ps1 logs' -ForegroundColor Yellow }
         Write-Host ("task     : {0} (auto start at boot, auto restart on failure)" -f $TaskName)
-        if ($Conf.WebEnabled -eq 1) { Write-Host ("task     : {0} -> http://<this-host>:{1}/" -f $WebTask, $Conf.WebPort) }
+        if ($Conf.WebEnabled -eq 1) { Write-Host ("web      : managed by {0} -> http://<this-host>:{1}/" -f $TaskName, $Conf.WebPort) }
         Write-Host ("firewall : inbound TCP {0}{1} allowed" -f $Conf.TcpPort, $(if ($Conf.WebEnabled -eq 1) { " and $($Conf.WebPort)" } else { '' }))
     }
 

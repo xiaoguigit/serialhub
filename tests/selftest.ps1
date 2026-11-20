@@ -15,8 +15,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$exe = 'C:\serialhub\bin\hub4com.exe'
-$log = "C:\serialhub\logs\selftest-$Mode.log"
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$exe = Join-Path $Root 'bin\hub4com.exe'
+$log = Join-Path $Root "logs\selftest-$Mode.log"
 $script:failed = $false
 
 function Pass($m) { Write-Host ("  [PASS] " + $m) -ForegroundColor Green }
@@ -37,8 +38,9 @@ function Read-Expect($stream, [int]$n, [int]$timeoutMs = 1500) {
     return $sb.ToString()
 }
 
-Get-Process hub4com -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 300
+if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+    throw "test port $Port is already in use; choose another -Port"
+}
 
 $hargs = @('--route=All:All', '--use-driver=tcp')
 $hargs += (1..$Slots | ForEach-Object { "*$Port" })

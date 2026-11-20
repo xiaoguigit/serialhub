@@ -27,6 +27,7 @@ namespace SerialWeb
         private static string logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"logs\serialweb.log");
         private static string token = "";
         private static string eventsPath;
+        private static string portsPath = "";
         private static readonly string cookieName = "sh_token";
 
         private static TcpClient upstream;
@@ -45,6 +46,9 @@ namespace SerialWeb
         private static readonly object recentLock = new object();
 
         private static readonly object logLock = new object();
+        private const int MaxBodyBytes = 64 * 1024;
+        private const int MaxHttpClients = 64;
+        private static int activeHttpClients;
 
         private static void EventJson(string kind, string detail)
         {
@@ -103,6 +107,7 @@ namespace SerialWeb
                 else if (a == "--upstream" && i + 1 < args.Length) ParseEndpoint(args[++i], ref upstreamHost, ref upstreamPort);
                 else if (a == "--serial" && i + 1 < args.Length) serialDesc = args[++i];
                 else if (a == "--webroot" && i + 1 < args.Length) webRoot = args[++i];
+                else if (a == "--ports" && i + 1 < args.Length) portsPath = args[++i];
                 else if (a == "--log" && i + 1 < args.Length) logPath = args[++i];
                 else if (a == "--token" && i + 1 < args.Length) token = args[++i];
                 else if (a == "--version" || a == "-v")
@@ -114,7 +119,7 @@ namespace SerialWeb
                 {
                     Console.WriteLine("serialweb " + Version);
                     Console.WriteLine("  --listen 0.0.0.0:8080   --upstream 127.0.0.1:2101");
-                    Console.WriteLine("  --serial \"COM1 115200 8n1\"  --webroot <dir>  --log <file>");
+                    Console.WriteLine("  --serial \"COM1 115200 8n1\"  --webroot <dir>  --ports <file>  --log <file>");
                     Console.WriteLine("  --token <secret>        require ?token= (or X-Token) for HTTP/SSE");
                     return;
                 }
@@ -136,6 +141,12 @@ namespace SerialWeb
                 try
                 {
                     TcpClient c = listener.AcceptTcpClient();
+                    if (Interlocked.Increment(ref activeHttpClients) > MaxHttpClients)
+                    {
+                        Interlocked.Decrement(ref activeHttpClients);
+                        try { c.Close(); } catch { }
+                        continue;
+                    }
                     Thread t = new Thread(new ParameterizedThreadStart(HandleClient));
                     t.IsBackground = true;
                     t.Start(c);
@@ -174,6 +185,8 @@ namespace SerialWeb
                 {
                     TcpClient c = new TcpClient();
                     c.NoDelay = true;
+                    c.SendTimeout = 5000;
+                    c.ReceiveTimeout = 0;
                     c.Connect(upstreamHost, upstreamPort);
                     lock (upLock)
                     {
@@ -306,6 +319,17 @@ namespace SerialWeb
             return diff == 0;
         }
 
+        private static bool IsCrossSiteWrite(string[] lines)
+        {
+            string origin = HeaderValue(lines, "Origin");
+            if (string.IsNullOrEmpty(origin)) return false; // CLI and native clients
+            string host = HeaderValue(lines, "Host");
+            Uri uri;
+            if (string.IsNullOrEmpty(host) || !Uri.TryCreate(origin, UriKind.Absolute, out uri)) return true;
+            if (uri.Scheme != "http" && uri.Scheme != "https") return true;
+            return !string.Equals(uri.Authority, host, StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>Returns null when authorized, or the extra Set-Cookie header to attach.</summary>
         private static string CheckAuth(string rawPath, string[] lines)
         {
@@ -365,7 +389,16 @@ namespace SerialWeb
                     string value = ln.Substring(colon + 1).Trim();
                     if (name == "content-length")
                     {
-                        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLength);
+                        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLength) || contentLength < 0)
+                        {
+                            Respond(stream, 400, "Bad Request", "text/plain", Encoding.UTF8.GetBytes("invalid content-length"));
+                            return;
+                        }
+                        if (contentLength > MaxBodyBytes)
+                        {
+                            Respond(stream, 413, "Payload Too Large", "text/plain", Encoding.UTF8.GetBytes("request body too large"));
+                            return;
+                        }
                     }
                     else if (name == "content-type") contentType = value;
                 }
@@ -379,7 +412,8 @@ namespace SerialWeb
                 if (method == "GET" && path == "/api/ports") path = "/ports.json";
                 if (method == "GET" && (path == "/hub.html" || path == "/ports.json"))
                 {
-                    string file = Path.Combine(webRoot, path.TrimStart('/'));
+                    string file = path == "/ports.json" && !string.IsNullOrEmpty(portsPath)
+                        ? portsPath : Path.Combine(webRoot, path.TrimStart('/'));
                     if (File.Exists(file))
                     {
                         string ct = path.EndsWith(".json") ? "application/json; charset=utf-8" : "text/html; charset=utf-8";
@@ -409,6 +443,11 @@ namespace SerialWeb
                 }
                 if (method == "POST" && path == "/api/send")
                 {
+                    if (IsCrossSiteWrite(lines))
+                    {
+                        Respond(stream, 403, "Forbidden", "text/plain", Encoding.UTF8.GetBytes("cross-site serial writes are forbidden"));
+                        return;
+                    }
                     byte[] body = ReadBody(stream, contentLength);
                     string text = Encoding.UTF8.GetString(body);
                     byte[] data;
@@ -439,6 +478,7 @@ namespace SerialWeb
             finally
             {
                 try { if (client != null) client.Close(); } catch { }
+                Interlocked.Decrement(ref activeHttpClients);
             }
         }
 
