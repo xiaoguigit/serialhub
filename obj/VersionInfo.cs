@@ -2,7 +2,7 @@
 using System.Reflection;
 [assembly: AssemblyVersion("1.1.0.0")]
 [assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyInformationalVersion("1.1.0+20.cb48779")]
+[assembly: AssemblyInformationalVersion("1.1.0+22.e83017d")]
 [assembly: AssemblyProduct("SerialHub 涓插彛浠ｇ悊")]
 [assembly: AssemblyCompany("SerialHub")]
 [assembly: AssemblyTitle("SerialHub")]

@@ -42,7 +42,8 @@ Step 'ansi vectors' {
 $started = $false
 if (-not (Get-NetTCPConnection -LocalPort 2101 -State Listen -ErrorAction SilentlyContinue)) {
     Write-Host 'starting SerialHub profiles ...' -ForegroundColor Yellow
-    & (Join-Path $Root 'SerialHub.exe') --start | Out-Null
+    # launch via Start-Process: piping a GUI exe would keep the pipeline open
+    Start-Process -FilePath (Join-Path $Root 'SerialHub.exe') -ArgumentList '--start' -WindowStyle Hidden | Out-Null
     $started = $true
     Start-Sleep -Seconds 3
 }

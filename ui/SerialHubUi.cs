@@ -30,6 +30,8 @@ namespace SerialHubUi
         private NumericUpDown numTcp, numWeb;
         private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnSave, btnRefreshPorts;
         private Label lblHint, lblTap;
+        private GroupBox gbMon;
+        private bool loading;
         private TabControl tabs;
         private TermView termView;
         private TextBox txtLogBox, txtSend;
@@ -186,8 +188,8 @@ namespace SerialHubUi
             lblHint.ForeColor = Color.FromArgb(110, 118, 129);
             gbSet.Controls.Add(lblHint);
 
-            var gbMon = new GroupBox();
-            gbMon.Text = "监视（跟随选中的端口）";
+            gbMon = new GroupBox();
+            gbMon.Text = "监视";
             gbMon.SetBounds(12, 324, 956, 388);
             gbMon.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbMon);
@@ -284,6 +286,15 @@ namespace SerialHubUi
             tabs.TabPages.Add(pageData);
             tabs.TabPages.Add(pageLog);
             gbMon.Controls.Add(tabs);
+
+            cmbPort.TextChanged += delegate { MarkDirty(); };
+            cmbBaud.TextChanged += delegate { MarkDirty(); };
+            cmbData.SelectedIndexChanged += delegate { MarkDirty(); };
+            cmbParity.SelectedIndexChanged += delegate { MarkDirty(); };
+            cmbStop.SelectedIndexChanged += delegate { MarkDirty(); };
+            cmbFlow.SelectedIndexChanged += delegate { MarkDirty(); };
+            numTcp.ValueChanged += delegate { MarkDirty(); };
+            numWeb.ValueChanged += delegate { MarkDirty(); };
 
             tips = new ToolTip();
             tips.SetToolTip(txtSend, "键盘直通：每敲一个键立即发送；Tab/方向键/Ctrl+字母 都支持");
@@ -405,22 +416,41 @@ namespace SerialHubUi
             else if (cmbPort.Items.Count > 0) cmbPort.SelectedIndex = 0;
         }
 
+        private void UpdateMonitorTitle()
+        {
+            if (gbMon == null) return;
+            var p = Selected;
+            if (p == null) { gbMon.Text = "监视"; return; }
+            bool mine;
+            ProfileRunner r;
+            mine = runners.TryGetValue(p.Section, out r) && r != null && r.IsHealthy;
+            string state = mine ? "运行中" : (IsListening(p.TcpPort) ? "运行中（外部）" : "未运行");
+            gbMon.Text = "监视 · " + p.Name + "（" + (p.EnableWeb ? "http :" + p.WebPort : "无网页") + " · " + state + "）";
+        }
+
         private void LoadSelected()
         {
             var p = Selected;
             if (p == null) return;
-            if (p.Port.Length > 0 && !cmbPort.Items.Contains(p.Port)) cmbPort.Items.Add(p.Port);
-            cmbPort.Text = p.Port;
-            cmbBaud.Text = p.Baud.ToString();
-            cmbData.SelectedItem = p.Data; if (cmbData.SelectedIndex < 0) cmbData.Text = "8";
-            cmbParity.SelectedIndex = p.Parity == "o" ? 1 : p.Parity == "e" ? 2 : p.Parity == "m" ? 3 : p.Parity == "s" ? 4 : 0;
-            cmbStop.SelectedIndex = p.StopBits == "2" ? 2 : p.StopBits == "1.5" ? 1 : 0;
-            cmbFlow.SelectedIndex = p.Flow == "cts" ? 1 : 0;
-            numTcp.Value = p.TcpPort;
-            numWeb.Value = p.WebPort;
+            loading = true;
+            try
+            {
+                if (p.Port.Length > 0 && !cmbPort.Items.Contains(p.Port)) cmbPort.Items.Add(p.Port);
+                cmbPort.Text = p.Port;
+                cmbBaud.Text = p.Baud.ToString();
+                cmbData.SelectedItem = p.Data; if (cmbData.SelectedIndex < 0) cmbData.Text = "8";
+                cmbParity.SelectedIndex = p.Parity == "o" ? 1 : p.Parity == "e" ? 2 : p.Parity == "m" ? 3 : p.Parity == "s" ? 4 : 0;
+                cmbStop.SelectedIndex = p.StopBits == "2" ? 2 : p.StopBits == "1.5" ? 1 : 0;
+                cmbFlow.SelectedIndex = p.Flow == "cts" ? 1 : 0;
+                numTcp.Value = p.TcpPort;
+                numWeb.Value = p.WebPort;
+            }
+            finally { loading = false; }
 
             SwitchTap(p);
             LoadLog(p);
+            UpdateMonitorTitle();
+            MarkDirty();
         }
 
         private void ApplyControls()
@@ -438,6 +468,60 @@ namespace SerialHubUi
             p.TcpPort = (int)numTcp.Value;
             p.WebPort = (int)numWeb.Value;
             p.EnableWeb = p.WebPort > 0;
+        }
+
+        private bool ControlsDiffer()
+        {
+            var p = Selected;
+            if (p == null) return false;
+            int baud;
+            int.TryParse((cmbBaud.Text ?? "").Trim(), out baud);
+            string parity = cmbParity.SelectedIndex == 1 ? "o" : cmbParity.SelectedIndex == 2 ? "e" : cmbParity.SelectedIndex == 3 ? "m" : cmbParity.SelectedIndex == 4 ? "s" : "n";
+            string stop = cmbStop.SelectedItem == null ? "1" : cmbStop.SelectedItem.ToString();
+            string flow = cmbFlow.SelectedIndex == 1 ? "cts" : "none";
+            string data = cmbData.SelectedItem == null ? "8" : cmbData.SelectedItem.ToString();
+            return (cmbPort.Text ?? "").Trim() != p.Port
+                || baud != p.Baud
+                || data != p.Data
+                || parity != p.Parity
+                || stop != p.StopBits
+                || flow != p.Flow
+                || (int)numTcp.Value != p.TcpPort
+                || (int)numWeb.Value != p.WebPort;
+        }
+
+        private void MarkDirty()
+        {
+            if (loading || lblHint == null) return;
+            if (ControlsDiffer())
+            {
+                lblHint.Text = "● 未保存的修改（保存后立即应用）";
+                lblHint.ForeColor = Color.FromArgb(176, 96, 0);
+            }
+        }
+
+        private void SaveSelectedSettings()
+        {
+            var p = Selected;
+            if (p == null) return;
+            bool wasRunning = runners.ContainsKey(p.Section) && runners[p.Section] != null && runners[p.Section].IsRunning;
+            ApplyControls();
+            if (!SaveProfiles()) return;
+            int sel = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : 0;
+            RefreshList(sel);
+            if (wasRunning)
+            {
+                lblHint.Text = "已保存，正在重启 " + p.Name + " 让新配置生效…";
+                lblHint.ForeColor = Color.FromArgb(35, 134, 54);
+                RestartSelected();
+                lblHint.Text = "已应用：" + p.Name + " 已按新配置重启";
+            }
+            else
+            {
+                lblHint.Text = "已保存。点「启动选中」后生效。";
+                lblHint.ForeColor = Color.FromArgb(35, 134, 54);
+            }
+            UpdateMonitorTitle();
         }
 
         private bool SaveProfiles()
