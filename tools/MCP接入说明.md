@@ -30,7 +30,11 @@ Claude Code / Codex ──MCP(stdio)──► serialhub_mcp.py ──TCP 2101 / 
 | 网络 | Agent 机器能访问调试电脑的 `2101`（TCP）和 `8080`（HTTP） |
 | 权限 | 注册 MCP 只需当前用户权限 |
 
-> 调试电脑的 IP 在面板上能看到（状态行 `TCP: x.x.x.x:2101`），下文用 `172.16.12.107` 举例。
+> 调试电脑的 IP 在面板上能看到，面板中间还会直接显示当前端口的网页地址（点「复制地址」即可）。
+> 下文用 `172.16.12.107` 举例。
+
+> **版本**：本目录的脚本与安装包同版本（`release.ps1` 会把 `VERSION` 写进 `serialhub_mcp.py` 的
+> `VERSION` 常量）。用 `serialhub_mcp.py --version` 或 `serial_status` 里的 `version` 核对。
 
 ---
 
@@ -191,10 +195,13 @@ args = ["C:\\serialhub\\tools\\serialhub_mcp.py", "--host", "172.16.12.107"]
 
 | 工具 | 参数 | 说明 |
 |---|---|---|
-| `serial_status` | – | 串口名/波特率、是否连通、客户端数（JSON） |
-| `serial_read` | `seconds`、`max_bytes`、`strip_ansi` | 读接下来 N 秒板卡输出（**不含历史**） |
-| `serial_write` | `data`、`encoding`(ascii/hex)、`append_crlf`、`wait` | 发数据；`encoding=hex` 可发原始字节（`03`=Ctrl+C） |
-| `serial_expect` | `pattern`、`timeout`、`send`、`regex`、`strip_ansi` | **推荐**：发指令并等待提示符，超时也回传已收到的输出 |
+| `serial_ports` | – | 列出所有端口（来自 `/api/ports`）：名称、串口参数、TCP/Web、是否运行 |
+| `serial_status` | `port?` | 串口名/波特率、是否连通、客户端数（JSON）；`port="all"` 返回全部 |
+| `serial_read` | `port?`、`seconds`、`max_bytes`、`strip_ansi` | 读接下来 N 秒板卡输出（**不含历史**） |
+| `serial_write` | `port?`、`data`、`encoding`(ascii/hex)、`append_crlf`、`wait` | 发数据；`encoding=hex` 可发原始字节（`03`=Ctrl+C） |
+| `serial_expect` | `port?`、`pattern`、`timeout`、`send`、`regex`、`strip_ansi` | **推荐**：发指令并等待提示符，超时也回传已收到的输出 |
+
+> `port?` 指的是端口名（`com1`/`com2`…），省略时用第一个；用 `serial_ports` 先确认。
 
 ---
 
@@ -208,8 +215,10 @@ args = ["C:\\serialhub\\tools\\serialhub_mcp.py", "--host", "172.16.12.107"]
 - "板卡卡住了，发个 Ctrl+C" → `serial_write(data="03", encoding="hex", append_crlf=false)`
 - "抓 10 秒启动日志" → `serial_read(seconds=10)`
 - "看看串口代理是不是正常" → `serial_status()`
+- "有哪几个串口？" → `serial_ports()`
+- "在第二个口上执行 `ls`" → `serial_expect(port="com2", pattern="#", send="ls")`
 
-推荐让 Agent 养成顺序：**status → read（看现状）→ expect（交互）**。
+推荐让 Agent 养成顺序：**ports → status → read（看现状）→ expect（交互）**。
 
 ---
 
@@ -218,7 +227,9 @@ args = ["C:\\serialhub\\tools\\serialhub_mcp.py", "--host", "172.16.12.107"]
 同一个目录下的 `serialctl.py` 可直接被 Bash 工具调用：
 
 ```bash
+python3 serialctl.py --host 172.16.12.107 ports            # 所有端口
 python3 serialctl.py --host 172.16.12.107 status
+python3 serialctl.py --host 172.16.12.107 --port 2102 status   # 指定第二个口
 python3 serialctl.py --host 172.16.12.107 read --seconds 5
 python3 serialctl.py --host 172.16.12.107 expect "login:" --timeout 20
 python3 serialctl.py --host 172.16.12.107 expect "#" --send "id" --timeout 5
@@ -259,7 +270,7 @@ python3 install_mcp.py --uninstall
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| `--check` 报 TCP FAILED | 代理没启动（让用户在面板点「启动代理」）、IP 写错、或防火墙没放行 2101 |
+| `--check` 报 TCP FAILED | 端口没启动（让用户在面板点「启动选中」或「全部启动」）、IP 写错、或防火墙没放行 2101-2200 |
 | `--check` 的 HTTP 失败但 TCP ok | Web 网关没起来（`[web] enabled=0` 或 8080 被占）；串口功能不受影响 |
 | `claude mcp add` 找不到 `claude` | 没装 Claude Code CLI；用 §4 的 `.mcp.json` 方式 |
 | Agent 说工具不存在 | 注册后需要重启 Agent 会话（MCP 在启动时加载） |

@@ -53,6 +53,8 @@ ANSI_RE = re.compile(
     rb"|\x1b[@-_]"
 )
 
+VERSION = "1.1.1"   # stamped from VERSION by release.ps1
+
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -116,6 +118,20 @@ def tool_status(args: dict) -> str:
     st["tcp"] = tcp
     st["web"] = web
     return json.dumps(st, ensure_ascii=False, indent=2)
+
+
+def tool_ports(args: dict) -> str:
+    """Ask any gateway for the catalogue the panel publishes."""
+    last = None
+    for name in sorted(PORTS):
+        tcp, web = PORTS[name]
+        try:
+            data = http_json("/api/ports", web)
+            data["queried_port"] = name
+            return json.dumps(data, ensure_ascii=False, indent=2)
+        except Exception as exc:                 # try the next configured port
+            last = exc
+    raise RuntimeError("所有端口的 /api/ports 都取不到：%s" % last)
 
 
 def tool_read(args: dict) -> str:
@@ -210,6 +226,15 @@ def tool_expect(args: dict) -> str:
 
 TOOLS = [
     {
+        "name": "serial_ports",
+        "description": (
+            "列出调试机上所有已配置的串口（来自面板发布的 /api/ports）：名称、串口、波特率、"
+            "TCP/Web 端口、是否在运行。多串口时先用它确认 port 参数该填什么。"
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "handler": tool_ports,
+    },
+    {
         "name": "serial_status",
         "description": (
             "查询串口代理状态：串口是否打开、波特率、已连接客户端数、上游是否连通。"
@@ -301,7 +326,7 @@ def handle(msg: dict) -> None:
         send({"jsonrpc": "2.0", "id": msg_id, "result": {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "serialhub", "version": "1.1.0"},
+            "serverInfo": {"name": "serialhub", "version": VERSION},
         }})
         return
 
@@ -381,7 +406,7 @@ def main() -> int:
         elif argv[i] == "--web" and i + 1 < len(argv):
             i += 2
         elif argv[i] in ("--version", "-v"):
-            sys.stdout.write("serialhub-mcp 1.1.0\n"); return 0
+            sys.stdout.write("serialhub-mcp " + VERSION + "\n"); return 0
         else:
             i += 1
     if not PORTS:

@@ -3,6 +3,15 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`。
 发布时由 `release.ps1` 自动读取 `VERSION` 并写入程序集、安装包与文件名。
 
+## 1.1.1 — 2026-11-20
+
+### 变更
+
+- MCP 新增 `serial_ports` 工具（读 `/api/ports`），CLI 新增 `ports` 子命令
+- 文档与面板对齐：按钮名改为「编辑端口… / 启动选中 / 全部启动」，新增操作日志、Web 地址行、Ctrl+Shift+C 快捷键说明
+- `release.ps1` 打包时自动把 `VERSION` 写入 `tools\*.py`，避免工具版本与安装包脱节
+- `tests\run-all.ps1` 新增「docs + mcp sync」检查：版本、工具清单、过期按钮名不一致即失败
+
 ## 1.1.0 — 2026-11-20
 
 ### 新增

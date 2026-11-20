@@ -39,7 +39,13 @@ def main() -> int:
     r = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = [t["name"] for t in r["result"]["tools"]]
     print("tools      ->", names)
-    ok &= set(names) == {"serial_status", "serial_read", "serial_write", "serial_expect"}
+    ok &= set(names) == {"serial_ports", "serial_status", "serial_read", "serial_write", "serial_expect"}
+
+    r = rpc({"jsonrpc": "2.0", "id": 21, "method": "tools/call",
+             "params": {"name": "serial_ports", "arguments": {}}})
+    text = r["result"]["content"][0]["text"]
+    print("ports      ->", " ".join(text.split())[:90])
+    ok &= '"ports"' in text
 
     r = rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
              "params": {"name": "serial_status", "arguments": {}}})

@@ -79,6 +79,42 @@ Step 'cli smoke' {
     if ($LASTEXITCODE -ne 0) { throw 'serialctl write failed' }
 }
 
+Step 'docs + mcp sync' {
+    $ver = (Get-Content (Join-Path $Root 'VERSION') -Raw).Trim()
+    $problems = @()
+
+    # 1. tool versions must match VERSION
+    foreach ($tool in @('tools\serialhub_mcp.py', 'tools\serialctl.py')) {
+        $path = Join-Path $Root $tool
+        $m = Select-String -Path $path -Pattern '^VERSION = "([^"]+)"' | Select-Object -First 1
+        if (-not $m) { $problems += ($tool + " has no VERSION constant") }
+        elseif ($m.Matches[0].Groups[1].Value -ne $ver) { $problems += ($tool + " VERSION=" + $m.Matches[0].Groups[1].Value + " but VERSION=" + $ver) }
+    }
+
+    # 2. docs must not mention buttons that no longer exist
+    $stale = @('启动代理', '停止代理', '保存设置', '还原按钮')
+    foreach ($doc in @('README.md', '使用说明.txt', 'tools\MCP接入说明.md', 'tools\skills\serial\SKILL.md')) {
+        $path = Join-Path $Root $doc
+        if (-not (Test-Path $path)) { continue }
+        foreach ($word in $stale) {
+            $hit = Select-String -Path $path -Pattern $word -SimpleMatch | Select-Object -First 1
+            if ($hit) { $problems += ($doc + ":" + $hit.LineNumber + " 提到已不存在的「" + $word + "」") }
+        }
+    }
+
+    # 3. MCP/CLI must expose the port catalogue
+    $mcp = Get-Content (Join-Path $Root 'tools\serialhub_mcp.py') -Raw
+    if ($mcp -notmatch 'serial_ports') { $problems += 'serialhub_mcp.py 缺少 serial_ports 工具' }
+    $cli = Get-Content (Join-Path $Root 'tools\serialctl.py') -Raw
+    if ($cli -notmatch 'def cmd_ports') { $problems += 'serialctl.py 缺少 ports 子命令' }
+    if ($mcp -notmatch '/api/ports') { $problems += 'serialhub_mcp.py 未使用 /api/ports' }
+
+    if ($problems.Count -gt 0) {
+        $problems | ForEach-Object { Write-Host ("  ! " + $_) -ForegroundColor Yellow }
+        throw ($problems.Count.ToString() + ' 处文档/工具与实现不一致')
+    }
+    Write-Host ("  VERSION=$ver, tools/doc/MCP 一致") -ForegroundColor Green
+}
 Step 'package sanity' {
     $setup = Get-ChildItem (Join-Path $Root 'dist') -Filter 'SerialHub-Setup-*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     $zip = Get-ChildItem (Join-Path $Root 'dist') -Filter 'SerialHub-*-portable.zip' -ErrorAction SilentlyContinue | Select-Object -First 1

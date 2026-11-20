@@ -32,6 +32,7 @@ HOST = os.environ.get("SERIALHUB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SERIALHUB_PORT", "2101"))
 WEB = int(os.environ.get("SERIALHUB_WEB", "8080"))
 TOKEN = os.environ.get("SERIALHUB_TOKEN", "")
+VERSION = "1.1.1"   # stamped from VERSION by release.ps1
 
 ANSI_RE = re.compile(
     rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"      # OSC
@@ -218,6 +219,22 @@ def cmd_monitor(args) -> int:
     return 0
 
 
+def cmd_ports(args) -> int:
+    data = http_json("/api/ports")
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    ports = data.get("ports") or []
+    print("version %s   updated %s" % (data.get("version", "?"), data.get("updated", "?")))
+    print("%-8s %-8s %-18s %-10s %-10s %s" % ("section", "port", "serial", "tcp", "web", "state"))
+    for p in ports:
+        print("%-8s %-8s %-18s %-10s %-10s %s" % (
+            p.get("section", ""), p.get("name", ""), p.get("serial", ""),
+            p.get("tcp", ""), p.get("web", 0) or "off",
+            "running" if p.get("running") else "stopped"))
+    return 0
+
+
 # ---------------------------------------------------------------- entry
 
 def main() -> int:
@@ -229,7 +246,11 @@ def main() -> int:
     ap.add_argument("--token", default=TOKEN, help="access token when the gateway requires one")
     ap.add_argument("--keep-ansi", action="store_true", help="do not strip ANSI escapes")
     ap.add_argument("--json", action="store_true", help="machine readable output")
+    ap.add_argument("--version", action="version", version="serialctl " + VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("ports", help="list every configured port (from /api/ports)")
+    p.set_defaults(func=cmd_ports)
 
     p = sub.add_parser("status", help="proxy status (baud, clients, upstream)")
     p.set_defaults(func=cmd_status)

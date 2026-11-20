@@ -21,7 +21,7 @@ $Root = Split-Path -Parent $PSCommandPath
 $verFile = Join-Path $Root 'VERSION'
 $changeLog = Join-Path $Root 'CHANGELOG.md'
 
-$cur = (Get-Content $verFile -Raw).Trim()
+$cur = [IO.File]::ReadAllText($verFile).Trim()
 if ($cur -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "bad VERSION: $cur" }
 $major = [int]$Matches[1]; $minor = [int]$Matches[2]; $patch = [int]$Matches[3]
 
@@ -50,7 +50,7 @@ $section = @"
 - $Note
 
 "@
-$text = Get-Content $changeLog -Raw
+$text = [IO.File]::ReadAllText($changeLog, (New-Object Text.UTF8Encoding($false)))
 $idx = $text.IndexOf("`n## ")
 if ($idx -lt 0) { $text += $section }
 else { $text = $text.Substring(0, $idx + 1) + $section.TrimStart("`n") + $text.Substring($idx + 1) }

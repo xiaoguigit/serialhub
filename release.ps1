@@ -43,6 +43,16 @@ foreach ($f in @('安装.cmd', 'install.ps1', '卸载.cmd', 'uninstall.ps1')) {
     if (Test-Path $src) { Copy-Item $src $stage -Force }
 }
 
+# stamp the repo tools first so source and package always agree
+foreach ($tool in @('serialhub_mcp.py', 'serialctl.py')) {
+    $src = Join-Path $Root ("tools\" + $tool)
+    if (Test-Path $src) {
+        $txt = [IO.File]::ReadAllText($src)
+        $txt = [regex]::Replace($txt, '(?m)^VERSION = "[^"]*"', ('VERSION = "' + $Version + '"'))
+        [IO.File]::WriteAllText($src, $txt, (New-Object Text.UTF8Encoding($false)))
+    }
+}
+
 foreach ($d in @('bin', 'web', 'clients', 'etc', 'docs', 'tools')) {
     $src = Join-Path $Root $d
     if (Test-Path $src) {
@@ -58,6 +68,16 @@ Get-ChildItem (Join-Path $stage 'bin') -File |
 Get-ChildItem (Join-Path $stage 'web') -Filter *.cs -ErrorAction SilentlyContinue | Remove-Item -Force
 # ports.json is generated at runtime; ship an empty one
 Remove-Item (Join-Path $stage 'web\ports.json') -Force -ErrorAction SilentlyContinue
+# stamp the shipped tools with the release version (keeps docs/MCP in sync)
+foreach ($tool in @('serialhub_mcp.py', 'serialctl.py')) {
+    $f = Join-Path $stage ("tools\" + $tool)
+    if (Test-Path $f) {
+        $txt = [IO.File]::ReadAllText($f)
+        $txt = [regex]::Replace($txt, '(?m)^VERSION = "[^"]*"', ('VERSION = "' + $Version + '"'))
+        [IO.File]::WriteAllText($f, $txt, (New-Object Text.UTF8Encoding($false)))
+        Write-Host ("  stamped " + $tool + " -> " + $Version) -ForegroundColor DarkGray
+    }
+}
 Get-ChildItem (Join-Path $stage 'tools') -Filter '__pycache__' -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 
 $zip = Join-Path $dist "SerialHub-$Version-portable.zip"
