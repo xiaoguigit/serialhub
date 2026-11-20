@@ -26,12 +26,11 @@ namespace SerialHubUi
         private DateTime lastTrafficPoll = DateTime.MinValue;
 
         private ListView list;
-        private ComboBox cmbPort, cmbBaud, cmbData, cmbParity, cmbStop, cmbFlow;
-        private NumericUpDown numTcp, numWeb;
-        private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnSave, btnRevert, btnRefreshPorts;
+
+        private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnEdit;
+        private Label lblSummary;
         private Label lblHint, lblTap;
         private GroupBox gbMon;
-        private bool loading;
         private TextBox txtActions;
         private TabPage pageActions;
         private TabControl tabs;
@@ -68,7 +67,6 @@ namespace SerialHubUi
             BackColor = Color.FromArgb(248, 249, 251);
 
             BuildUi();
-            RefreshPorts();
             SaveProfiles();
             RefreshList(0);
             LoadSelected();
@@ -125,82 +123,30 @@ namespace SerialHubUi
 
             var gbSet = new GroupBox();
             gbSet.Text = "选中端口的设置";
-            gbSet.SetBounds(12, 222, 956, 96);
+            gbSet.SetBounds(12, 222, 956, 104);
             gbSet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbSet);
 
-            gbSet.Controls.Add(MakeLabel("串口", 14, 26));
-            cmbPort = MakeCombo(52, 23, 110, true);
-            gbSet.Controls.Add(cmbPort);
+            lblSummary = new Label();
+            lblSummary.SetBounds(16, 26, 640, 46);
+            lblSummary.Font = new Font("Consolas", 10F);
+            lblSummary.ForeColor = Color.FromArgb(32, 38, 46);
+            lblSummary.Text = "-";
+            gbSet.Controls.Add(lblSummary);
 
-            btnRefreshPorts = MakeButton("刷新", 168, 22, 52, 26);
-            btnRefreshPorts.Click += delegate { RefreshPorts(); };
-            gbSet.Controls.Add(btnRefreshPorts);
+            btnEdit = MakeButton("编辑端口…", 690, 26, 110, 30);
+            btnEdit.Click += delegate { EditSelected(); };
+            gbSet.Controls.Add(btnEdit);
 
-            gbSet.Controls.Add(MakeLabel("波特率", 232, 26));
-            cmbBaud = MakeCombo(282, 23, 96, true);
-            foreach (string b in new string[] { "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600" })
-                cmbBaud.Items.Add(b);
-            gbSet.Controls.Add(cmbBaud);
-
-            gbSet.Controls.Add(MakeLabel("数据位", 390, 26));
-            cmbData = MakeCombo(440, 23, 52, false);
-            cmbData.Items.AddRange(new object[] { "8", "7", "6", "5" });
-            gbSet.Controls.Add(cmbData);
-
-            gbSet.Controls.Add(MakeLabel("校验", 502, 26));
-            cmbParity = MakeCombo(538, 23, 58, false);
-            cmbParity.Items.AddRange(new object[] { "无", "奇", "偶", "标记", "空格" });
-            gbSet.Controls.Add(cmbParity);
-
-            gbSet.Controls.Add(MakeLabel("停止位", 606, 26));
-            cmbStop = MakeCombo(654, 23, 44, false);
-            cmbStop.Items.AddRange(new object[] { "1", "1.5", "2" });
-            gbSet.Controls.Add(cmbStop);
-
-            gbSet.Controls.Add(MakeLabel("流控", 14, 62));
-            cmbFlow = MakeCombo(52, 59, 110, false);
-            cmbFlow.Items.AddRange(new object[] { "无", "硬件 CTS" });
-            gbSet.Controls.Add(cmbFlow);
-
-            gbSet.Controls.Add(MakeLabel("TCP 端口", 176, 62));
-            numTcp = new NumericUpDown();
-            numTcp.SetBounds(250, 59, 72, 24);
-            numTcp.Minimum = 1; numTcp.Maximum = 65535;
-            gbSet.Controls.Add(numTcp);
-
-            gbSet.Controls.Add(MakeLabel("Web 端口", 334, 62));
-            numWeb = new NumericUpDown();
-            numWeb.SetBounds(408, 59, 72, 24);
-            numWeb.Minimum = 0; numWeb.Maximum = 65535;
-            gbSet.Controls.Add(numWeb);
-
-            btnSave = MakeButton("保存设置", 496, 58, 90, 26);
-            btnRevert = MakeButton("还原", 592, 58, 60, 26);
-            btnRevert.Click += delegate
-            {
-                var sel = Selected;
-                if (sel != null) Action("还原", sel.Section + " 放弃未保存修改");
-                LoadSelected();
-            };
-            gbSet.Controls.Add(btnRevert);
-            btnSave.Click += delegate
-            {
-                ApplyControls();
-                SaveProfiles();
-                int sel = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : 0;
-                RefreshList(sel);
-                MessageBox.Show("已保存。若该端口正在运行，请停止后重新启动以生效。", "SerialHub");
-            };
-            gbSet.Controls.Add(btnSave);
-
-            lblHint = MakeLabel("提示：停止后串口立即释放；Web 端口 0 = 不启用网页。", 664, 62);
+            lblHint = MakeLabel("", 16, 70);
+            lblHint.AutoSize = false;
+            lblHint.SetBounds(16, 68, 920, 20);
             lblHint.ForeColor = Color.FromArgb(110, 118, 129);
             gbSet.Controls.Add(lblHint);
 
             gbMon = new GroupBox();
             gbMon.Text = "监视";
-            gbMon.SetBounds(12, 324, 956, 388);
+            gbMon.SetBounds(12, 332, 956, 380);
             gbMon.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbMon);
 
@@ -310,14 +256,6 @@ namespace SerialHubUi
             tabs.TabPages.Add(pageActions);
             gbMon.Controls.Add(tabs);
 
-            cmbPort.TextChanged += delegate { MarkDirty(); };
-            cmbBaud.TextChanged += delegate { MarkDirty(); };
-            cmbData.SelectedIndexChanged += delegate { MarkDirty(); };
-            cmbParity.SelectedIndexChanged += delegate { MarkDirty(); };
-            cmbStop.SelectedIndexChanged += delegate { MarkDirty(); };
-            cmbFlow.SelectedIndexChanged += delegate { MarkDirty(); };
-            numTcp.ValueChanged += delegate { MarkDirty(); };
-            numWeb.ValueChanged += delegate { MarkDirty(); };
 
             tips = new ToolTip();
             tips.SetToolTip(txtSend, "键盘直通：每敲一个键立即发送；Tab/方向键/Ctrl+字母 都支持");
@@ -428,16 +366,6 @@ namespace SerialHubUi
             catch { return new string[0]; }
         }
 
-        private void RefreshPorts()
-        {
-            string cur = cmbPort.Text;
-            string[] names = System.IO.Ports.SerialPort.GetPortNames();
-            Array.Sort(names, StringComparer.OrdinalIgnoreCase);
-            cmbPort.Items.Clear();
-            foreach (string n in names) cmbPort.Items.Add(n);
-            if (!string.IsNullOrEmpty(cur)) cmbPort.Text = cur;
-            else if (cmbPort.Items.Count > 0) cmbPort.SelectedIndex = 0;
-        }
 
         private void UpdateMonitorTitle()
         {
@@ -454,75 +382,20 @@ namespace SerialHubUi
         private void LoadSelected()
         {
             var p = Selected;
-            if (p == null) return;
-            loading = true;
-            try
-            {
-                if (p.Port.Length > 0 && !cmbPort.Items.Contains(p.Port)) cmbPort.Items.Add(p.Port);
-                cmbPort.Text = p.Port;
-                cmbBaud.Text = p.Baud.ToString();
-                cmbData.SelectedItem = p.Data; if (cmbData.SelectedIndex < 0) cmbData.Text = "8";
-                cmbParity.SelectedIndex = p.Parity == "o" ? 1 : p.Parity == "e" ? 2 : p.Parity == "m" ? 3 : p.Parity == "s" ? 4 : 0;
-                cmbStop.SelectedIndex = p.StopBits == "2" ? 2 : p.StopBits == "1.5" ? 1 : 0;
-                cmbFlow.SelectedIndex = p.Flow == "cts" ? 1 : 0;
-                numTcp.Value = p.TcpPort;
-                numWeb.Value = p.WebPort;
-            }
-            finally { loading = false; }
+            if (p == null) { if (lblSummary != null) lblSummary.Text = "-"; return; }
+            if (lblSummary != null)
+                lblSummary.Text = p.Port + "  " + p.Baud + " " + p.Data + p.Parity + p.StopBits +
+                                  "  流控:" + (p.Flow == "cts" ? "CTS" : "无") +
+                                  "  TCP " + p.TcpPort +
+                                  "  Web " + (p.EnableWeb ? p.WebPort.ToString() : "关") +
+                                  "  （" + p.Section + "）";
 
             SwitchTap(p);
             LoadLog(p);
             UpdateMonitorTitle();
             Action("选择端口", p.Section + " " + p.Port);
-            MarkDirty();
         }
 
-        private void ApplyControls()
-        {
-            var p = Selected;
-            if (p == null) return;
-            p.Port = (cmbPort.Text ?? "").Trim();
-            if (p.Port.Length == 0) p.Port = "COM1";
-            p.Name = p.Port;
-            int baud; if (int.TryParse((cmbBaud.Text ?? "").Trim(), out baud)) p.Baud = baud;
-            p.Data = cmbData.SelectedItem == null ? "8" : cmbData.SelectedItem.ToString();
-            p.Parity = cmbParity.SelectedIndex == 1 ? "o" : cmbParity.SelectedIndex == 2 ? "e" : cmbParity.SelectedIndex == 3 ? "m" : cmbParity.SelectedIndex == 4 ? "s" : "n";
-            p.StopBits = cmbStop.SelectedItem == null ? "1" : cmbStop.SelectedItem.ToString();
-            p.Flow = cmbFlow.SelectedIndex == 1 ? "cts" : "none";
-            p.TcpPort = (int)numTcp.Value;
-            p.WebPort = (int)numWeb.Value;
-            p.EnableWeb = p.WebPort > 0;
-        }
-
-        private bool ControlsDiffer()
-        {
-            var p = Selected;
-            if (p == null) return false;
-            int baud;
-            int.TryParse((cmbBaud.Text ?? "").Trim(), out baud);
-            string parity = cmbParity.SelectedIndex == 1 ? "o" : cmbParity.SelectedIndex == 2 ? "e" : cmbParity.SelectedIndex == 3 ? "m" : cmbParity.SelectedIndex == 4 ? "s" : "n";
-            string stop = cmbStop.SelectedItem == null ? "1" : cmbStop.SelectedItem.ToString();
-            string flow = cmbFlow.SelectedIndex == 1 ? "cts" : "none";
-            string data = cmbData.SelectedItem == null ? "8" : cmbData.SelectedItem.ToString();
-            return (cmbPort.Text ?? "").Trim() != p.Port
-                || baud != p.Baud
-                || data != p.Data
-                || parity != p.Parity
-                || stop != p.StopBits
-                || flow != p.Flow
-                || (int)numTcp.Value != p.TcpPort
-                || (int)numWeb.Value != p.WebPort;
-        }
-
-        private void MarkDirty()
-        {
-            if (loading || lblHint == null) return;
-            if (ControlsDiffer())
-            {
-                lblHint.Text = "● 未保存的修改（保存后立即应用）";
-                lblHint.ForeColor = Color.FromArgb(176, 96, 0);
-            }
-        }
 
         private static string Snapshot(Profile p)
         {
@@ -530,30 +403,45 @@ namespace SerialHubUi
                  + " tcp=" + p.TcpPort + " web=" + (p.EnableWeb ? p.WebPort.ToString() : "off");
         }
 
-        private void SaveSelectedSettings()
+        private void EditSelected()
         {
             var p = Selected;
             if (p == null) return;
-            bool wasRunning = runners.ContainsKey(p.Section) && runners[p.Section] != null && runners[p.Section].IsRunning;
-            ApplyControls();
-            if (!SaveProfiles()) return;
-            int sel = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : 0;
-            RefreshList(sel);
-            if (wasRunning)
+            using (var dlg = new PortEditorForm(p))
             {
-                lblHint.Text = "已保存，正在重启 " + p.Name + " 让新配置生效…";
+                if (dlg.ShowDialog(this) != DialogResult.OK) { Action("编辑取消", p.Section + " " + p.Port); return; }
+                var edited = dlg.Result;
+                string before = Snapshot(p);
+                bool wasRunning = runners.ContainsKey(p.Section) && runners[p.Section] != null && runners[p.Section].IsRunning;
+                p.Port = edited.Port;
+                p.Name = edited.Name;
+                p.Baud = edited.Baud;
+                p.Data = edited.Data;
+                p.Parity = edited.Parity;
+                p.StopBits = edited.StopBits;
+                p.Flow = edited.Flow;
+                p.TcpPort = edited.TcpPort;
+                p.WebPort = edited.WebPort;
+                p.EnableWeb = edited.EnableWeb;
+                string after = Snapshot(p);
+                if (!SaveProfiles())
+                {
+                    Action("保存被拒绝", p.Section + " " + before + " -> " + after);
+                    return;
+                }
+                Action("保存", p.Section + " " + (before == after ? "无变化" : before + " -> " + after) + (wasRunning ? "（运行中，将重启）" : ""));
+                int sel = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : 0;
+                RefreshList(sel);
+                if (wasRunning)
+                {
+                    RestartSelected();
+                    lblHint.Text = "已按新配置重启：" + p.Name;
+                }
+                else lblHint.Text = "已保存。点「启动选中」后生效。";
                 lblHint.ForeColor = Color.FromArgb(35, 134, 54);
-                RestartSelected();
-                lblHint.Text = "已应用：" + p.Name + " 已按新配置重启";
+                LoadSelected();
             }
-            else
-            {
-                lblHint.Text = "已保存。点「启动选中」后生效。";
-                lblHint.ForeColor = Color.FromArgb(35, 134, 54);
-            }
-            UpdateMonitorTitle();
         }
-
         private bool SaveProfiles()
         {
             string err = ValidateProfiles();
@@ -627,9 +515,8 @@ namespace SerialHubUi
 
             if (pick == null)
             {
-                lblHint.Text = "没有检测到空闲串口，请在上面的「串口」里手动选择或输入";
+                lblHint.Text = "没有检测到空闲串口，请在「编辑端口…」里手动填写";
                 lblHint.ForeColor = Color.FromArgb(198, 40, 40);
-                cmbPort.Focus();
             }
         }
 
@@ -658,7 +545,6 @@ namespace SerialHubUi
 
         private void StartSelected()
         {
-            ApplyControls();
             if (!SaveProfiles()) return;
             var p = Selected;
             if (p == null) return;
@@ -756,7 +642,6 @@ namespace SerialHubUi
         private void StartAll()
         {
             Action("全部启动", profiles.Count + " 个端口（使用已保存的配置）");
-            ApplyControls();
             if (!SaveProfiles()) return;
             foreach (var p in profiles) Start(p);
             RefreshCurrent();

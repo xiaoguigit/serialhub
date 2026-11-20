@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     Build SerialHub from source.
     - generates obj\VersionInfo.cs from VERSION + git commit count
@@ -78,7 +78,7 @@ if ($LASTEXITCODE -ne 0) { throw 'serialweb build failed' }
 Write-Host 'compiling SerialHub.exe ...'
 & $csc /nologo /target:winexe /codepage:65001 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll `
     "/win32icon:$(Join-Path $Root 'assets\serialhub.ico')" `
-    "/out:$(Join-Path $Root 'SerialHub.exe')" $verFile (Join-Path $Root 'ui\SerialHubUi.cs') (Join-Path $Root 'ui\Profiles.cs') (Join-Path $Root 'ui\TermScreen.cs')
+    "/out:$(Join-Path $Root 'SerialHub.exe')" $verFile (Join-Path $Root 'ui\SerialHubUi.cs') (Join-Path $Root 'ui\Profiles.cs') (Join-Path $Root 'ui\TermScreen.cs') (Join-Path $Root 'ui\PortEditor.cs')
 if ($LASTEXITCODE -ne 0) { throw 'control panel build failed' }
 
 Write-Host "build OK — v$ver build $buildNo.$commit" -ForegroundColor Green
