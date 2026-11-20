@@ -35,6 +35,7 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item (Join-Path $Root 'SerialHub.exe') $stage -Force
 Copy-Item (Join-Path $Root 'VERSION') $stage -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root 'README.md') $stage -Force
+Copy-Item (Join-Path $Root 'CHANGELOG.md') $stage -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root 'serialhub.ps1') $stage -Force
 Copy-Item (Join-Path $Root '使用说明.txt') $stage -Force -ErrorAction SilentlyContinue
 foreach ($f in @('安装.cmd', 'install.ps1', '卸载.cmd', 'uninstall.ps1')) {
@@ -55,6 +56,8 @@ Get-ChildItem (Join-Path $stage 'bin') -File |
     Where-Object { $_.Extension -notin '.exe', '.bat' } |
     Remove-Item -Force
 Get-ChildItem (Join-Path $stage 'web') -Filter *.cs -ErrorAction SilentlyContinue | Remove-Item -Force
+# ports.json is generated at runtime; ship an empty one
+Remove-Item (Join-Path $stage 'web\ports.json') -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $stage 'tools') -Filter '__pycache__' -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 
 $zip = Join-Path $dist "SerialHub-$Version-portable.zip"
