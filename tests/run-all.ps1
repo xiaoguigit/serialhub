@@ -1,0 +1,101 @@
+﻿#requires -Version 5.1
+<#
+    One-command regression suite for SerialHub.
+
+        .\tests\run-all.ps1              # build + unit + smoke (needs a free COM port)
+        .\tests\run-all.ps1 -NoBuild     # skip the build step
+
+    Steps:
+      1. build.ps1                       (compiles panel + gateway)
+      2. ansi vectors                    (C# terminal buffer vs tests\ansi-vectors.txt)
+      3. mcp protocol smoke              (tools/list, status, expect, write)
+      4. serialctl smoke                 (status / write / read against a fake board)
+      5. package sanity                  (installer + portable zip exist and contain tools\)
+#>
+param([switch]$NoBuild, [string]$HostName = '127.0.0.1')
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$py = 'C:\Program Files\Python312\python.exe'
+if (-not (Test-Path $py)) { $py = 'python' }
+$failed = @()
+
+function Step($name, [scriptblock]$body) {
+    Write-Host ("`n=== " + $name + " ===") -ForegroundColor Cyan
+    try { & $body; if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "exit $LASTEXITCODE" } }
+    catch { Write-Host ("  FAILED: " + $_.Exception.Message) -ForegroundColor Red; $script:failed += $name }
+}
+
+if (-not $NoBuild) {
+    Step 'build' { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'build.ps1') }
+}
+
+Step 'ansi vectors' {
+    $out = Join-Path $env:TEMP 'ansi_check.exe'
+    & $csc /nologo /target:exe "/out:$out" (Join-Path $Root 'tests\ansi_check.cs') (Join-Path $Root 'ui\TermScreen.cs') | Out-Null
+    & $out (Join-Path $Root 'tests\ansi-vectors.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'ansi vectors failed' }
+}
+
+# make sure the proxy is up (start it if nobody is listening)
+$started = $false
+if (-not (Get-NetTCPConnection -LocalPort 2101 -State Listen -ErrorAction SilentlyContinue)) {
+    Write-Host 'starting SerialHub profiles ...' -ForegroundColor Yellow
+    & (Join-Path $Root 'SerialHub.exe') --start | Out-Null
+    $started = $true
+    Start-Sleep -Seconds 3
+}
+
+# a fake board so the serial side has something to talk to
+$fake = $null
+try { $fake = Start-Process $py -ArgumentList @((Join-Path $Root 'tests\fakeboard.py'), '127.0.0.1', '2101') -PassThru -WindowStyle Hidden } catch { }
+Start-Sleep -Milliseconds 800
+
+$token = ''
+try {
+    $ini = Join-Path $Root 'etc\serialhub.ini'
+    if (Test-Path $ini) {
+        $m = Select-String -Path $ini -Pattern '^token\s*=\s*(\S+)' | Select-Object -First 1
+        if ($m) { $token = $m.Matches[0].Groups[1].Value }
+    }
+} catch { }
+
+Step 'mcp smoke' {
+    if ($token) { $env:MCP_ARGS = "--ports com1=2101:8080 --token $token" }
+    else { $env:MCP_ARGS = '--ports com1=2101:8080' }
+    & $py (Join-Path $Root 'tests\mcp_smoke.py')
+    Remove-Item Env:\MCP_ARGS -ErrorAction SilentlyContinue
+    if ($LASTEXITCODE -ne 0) { throw 'mcp smoke failed' }
+}
+
+Step 'cli smoke' {
+    $common = @('--host', $HostName)
+    if ($token) { $common += @('--token', $token) }
+    & $py (Join-Path $Root 'tools\serialctl.py') @common status | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'serialctl status failed' }
+    & $py (Join-Path $Root 'tools\serialctl.py') @common write 'AT' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'serialctl write failed' }
+}
+
+Step 'package sanity' {
+    $setup = Get-ChildItem (Join-Path $Root 'dist') -Filter 'SerialHub-Setup-*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $zip = Get-ChildItem (Join-Path $Root 'dist') -Filter 'SerialHub-*-portable.zip' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $setup) { throw 'installer missing (run release.ps1)' }
+    if (-not $zip) { throw 'portable zip missing (run release.ps1)' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+    $names = $z.Entries | ForEach-Object { $_.FullName }
+    if (-not ($names -like 'tools\serialhub_mcp.py')) { $z.Dispose(); throw 'zip lacks tools\serialhub_mcp.py' }
+    if (-not ($names -like 'web\hub.html')) { $z.Dispose(); throw 'zip lacks web\hub.html' }
+    $z.Dispose()
+    Write-Host ("  installer {0:N0} KB, portable {1:N0} KB" -f ($setup.Length / 1kb), ($zip.Length / 1kb))
+}
+
+if ($fake) { Stop-Process -Id $fake.Id -Force -ErrorAction SilentlyContinue }
+if ($started) { Write-Host ' (SerialHub was started for this run and left running)' -ForegroundColor DarkGray }
+
+Write-Host ''
+if ($failed.Count -eq 0) { Write-Host 'RESULT: ALL PASS' -ForegroundColor Green; exit 0 }
+Write-Host ('RESULT: FAILED -> ' + ($failed -join ', ')) -ForegroundColor Red
+exit 1

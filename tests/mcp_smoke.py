@@ -8,8 +8,10 @@ MCP = r"C:\serialhub\tools\serialhub_mcp.py"
 
 
 def main() -> int:
+    import os
+    extra = os.environ.get("MCP_ARGS", "--ports com1=2101:8080").split()
     proc = subprocess.Popen(
-        [sys.executable, MCP, "--host", "127.0.0.1", "--port", "2101", "--web", "8080"],
+        [sys.executable, MCP, "--host", "127.0.0.1"] + extra,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", bufsize=1)
 

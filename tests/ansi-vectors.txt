@@ -1,0 +1,17 @@
+# ANSI / VT100 test vectors shared by the C# terminal (panel) and the JS terminal (web).
+# Format:  name | cols | rows | input (C-style escapes) | expected lines (separated by \n)
+# The first line of the rendered screen is line 1; trailing blank lines are ignored.
+
+plain        | 20 | 5 | hello            | hello
+crlf         | 20 | 5 | a\r\nb           | a\nb
+cr-only      | 20 | 5 | hello\rworld     | world
+backspace    | 20 | 5 | abc\bX           | abX
+tab          | 20 | 5 | a\tb             | a       b
+wrap         | 20 | 5 | abcdefghijklmnopqrstu | abcdefghijklmnopqrst\nu
+clear-home   | 20 | 5 | junk\x1b[2J\x1b[Hok | ok
+erase-line   | 20 | 5 | abcdef\x1b[K     | abcdef
+erase-left   | 20 | 5 | abcdef\x1b[3D\x1b[1K |     ef
+cursor-up    | 20 | 5 | one\r\ntwo\x1b[A!  | one!\ntwo
+color-codes  | 20 | 5 | \x1b[1;31mred\x1b[0m | red
+osc-title    | 20 | 5 | \x1b]0;title\x07hi | hi
+insert-line  | 20 | 5 | a\r\nb\x1b[1;1H\x1b[L | \na\nb

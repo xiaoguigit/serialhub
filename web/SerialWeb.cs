@@ -1,4 +1,4 @@
-﻿// SerialWeb - minimal HTTP/SSE gateway in front of the SerialHub TCP hub.
+// SerialWeb - minimal HTTP/SSE gateway in front of the SerialHub TCP hub.
 // Serves a browser monitor page, streams serial data via Server-Sent Events and
 // accepts writes via POST. No external dependencies; compiled with the built-in
 // .NET Framework csc.exe (C# 5).
@@ -25,6 +25,9 @@ namespace SerialWeb
         private static string serialDesc = "";
         private static string webRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web");
         private static string logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"logs\serialweb.log");
+        private static string token = "";
+        private static string eventsPath;
+        private static readonly string cookieName = "sh_token";
 
         private static TcpClient upstream;
         private static Stream upstreamStream;
@@ -43,6 +46,25 @@ namespace SerialWeb
 
         private static readonly object logLock = new object();
 
+        private static void EventJson(string kind, string detail)
+        {
+            try
+            {
+                if (eventsPath == null)
+                {
+                    string dir = Path.GetDirectoryName(logPath);
+                    if (string.IsNullOrEmpty(dir)) dir = ".";
+                    eventsPath = Path.Combine(dir, "serialweb-events.jsonl");
+                }
+                string line = "{\"ts\":\"" + DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz") +
+                              "\",\"app\":\"serialweb\",\"ver\":\"" + Version +
+                              "\",\"event\":\"" + kind + "\",\"detail\":\"" +
+                              (detail ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
+                File.AppendAllText(eventsPath, line + Environment.NewLine);
+            }
+            catch { }
+        }
+
         private static void Log(string msg)
         {
             lock (logLock)
@@ -56,6 +78,22 @@ namespace SerialWeb
             }
         }
 
+        internal static readonly string Version = ReadVersion();
+
+        private static string ReadVersion()
+        {
+            try
+            {
+                var a = System.Reflection.Assembly.GetExecutingAssembly();
+                var inf = (System.Reflection.AssemblyInformationalVersionAttribute)
+                    System.Attribute.GetCustomAttribute(a, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+                if (inf != null && !string.IsNullOrEmpty(inf.InformationalVersion))
+                    return inf.InformationalVersion;
+                return a.GetName().Version.ToString();
+            }
+            catch { return "dev"; }
+        }
+
         private static void Main(string[] args)
         {
             for (int i = 0; i < args.Length; i++)
@@ -66,6 +104,20 @@ namespace SerialWeb
                 else if (a == "--serial" && i + 1 < args.Length) serialDesc = args[++i];
                 else if (a == "--webroot" && i + 1 < args.Length) webRoot = args[++i];
                 else if (a == "--log" && i + 1 < args.Length) logPath = args[++i];
+                else if (a == "--token" && i + 1 < args.Length) token = args[++i];
+                else if (a == "--version" || a == "-v")
+                {
+                    Console.WriteLine("serialweb " + Version);
+                    return;
+                }
+                else if (a == "--help" || a == "-h")
+                {
+                    Console.WriteLine("serialweb " + Version);
+                    Console.WriteLine("  --listen 0.0.0.0:8080   --upstream 127.0.0.1:2101");
+                    Console.WriteLine("  --serial \"COM1 115200 8n1\"  --webroot <dir>  --log <file>");
+                    Console.WriteLine("  --token <secret>        require ?token= (or X-Token) for HTTP/SSE");
+                    return;
+                }
             }
 
             Log("starting: listen=" + listenAddr + ":" + listenPort + " upstream=" + upstreamHost + ":" + upstreamPort);
@@ -77,6 +129,7 @@ namespace SerialWeb
             TcpListener listener = new TcpListener(IPAddress.Parse(listenAddr), listenPort);
             listener.Start(64);
             Log("http listening on " + listenAddr + ":" + listenPort);
+            EventJson("listen", listenAddr + ":" + listenPort + " -> " + upstreamHost + ":" + upstreamPort);
 
             while (true)
             {
@@ -128,6 +181,7 @@ namespace SerialWeb
                         upstreamStream = c.GetStream();
                     }
                     Log("upstream connected " + upstreamHost + ":" + upstreamPort);
+                EventJson("upstream", "connected");
 
                     while (true)
                     {
@@ -204,6 +258,74 @@ namespace SerialWeb
 
         // ---------------------------------------------------------------- http
 
+        private static string QueryValue(string rawPath, string key)
+        {
+            int q = rawPath.IndexOf('?');
+            if (q < 0) return null;
+            string query = rawPath.Substring(q + 1);
+            foreach (string part in query.Split('&'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                if (string.Equals(part.Substring(0, eq), key, StringComparison.OrdinalIgnoreCase))
+                    return Uri.UnescapeDataString(part.Substring(eq + 1));
+            }
+            return null;
+        }
+
+        private static string HeaderValue(string[] lines, string name)
+        {
+            for (int i = 1; i < lines.Length; i++)
+            {
+                int colon = lines[i].IndexOf(':');
+                if (colon <= 0) continue;
+                if (string.Equals(lines[i].Substring(0, colon).Trim(), name, StringComparison.OrdinalIgnoreCase))
+                    return lines[i].Substring(colon + 1).Trim();
+            }
+            return null;
+        }
+
+        private static string CookieValue(string[] lines, string name)
+        {
+            string cookie = HeaderValue(lines, "Cookie");
+            if (string.IsNullOrEmpty(cookie)) return null;
+            foreach (string part in cookie.Split(';'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                if (part.Substring(0, eq).Trim() == name) return part.Substring(eq + 1).Trim();
+            }
+            return null;
+        }
+
+        private static bool FixedEquals(string a, string b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
+            return diff == 0;
+        }
+
+        /// <summary>Returns null when authorized, or the extra Set-Cookie header to attach.</summary>
+        private static string CheckAuth(string rawPath, string[] lines)
+        {
+            if (string.IsNullOrEmpty(token)) return "";
+            string fromQuery = QueryValue(rawPath, "token");
+            if (FixedEquals(fromQuery, token))
+                return "Set-Cookie: " + cookieName + "=" + token + "; Path=/; HttpOnly; SameSite=Strict\r\n";
+            if (FixedEquals(CookieValue(lines, cookieName), token)) return "";
+            if (FixedEquals(HeaderValue(lines, "X-Token"), token)) return "";
+            return null;
+        }
+
+        private static void RespondUnauthorized(Stream stream)
+        {
+            string html = "<!doctype html><meta charset=utf-8><title>SerialHub</title>" +
+                          "<body style='font:14px system-ui;padding:40px'><h2>需要访问令牌</h2>" +
+                          "<p>请使用带 <code>?token=</code> 的地址打开本页，或在请求头里带 <code>X-Token</code>。</p></body>";
+            Respond(stream, 401, "Unauthorized", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html));
+        }
+
         private static void HandleClient(object state)
         {
             TcpClient client = (TcpClient)state;
@@ -221,8 +343,16 @@ namespace SerialWeb
                 string[] requestLine = lines[0].Split(' ');
                 if (requestLine.Length < 3) return;
                 string method = requestLine[0];
-                string path = requestLine[1];
+                string rawPath = requestLine[1];
+                string path = rawPath;
                 if (path.IndexOf('?') >= 0) path = path.Substring(0, path.IndexOf('?'));
+
+                string setCookie = CheckAuth(rawPath, lines);
+                if (setCookie == null && path != "/favicon.ico")
+                {
+                    RespondUnauthorized(stream);
+                    return;
+                }
 
                 int contentLength = 0;
                 string contentType = "";
@@ -243,7 +373,19 @@ namespace SerialWeb
                 if (method == "GET" && (path == "/" || path == "/index.html"))
                 {
                     byte[] body = File.ReadAllBytes(Path.Combine(webRoot, "index.html"));
-                    Respond(stream, 200, "OK", "text/html; charset=utf-8", body);
+                    Respond(stream, 200, "OK", "text/html; charset=utf-8", body, setCookie);
+                    return;
+                }
+                if (method == "GET" && path == "/api/ports") path = "/ports.json";
+                if (method == "GET" && (path == "/hub.html" || path == "/ports.json"))
+                {
+                    string file = Path.Combine(webRoot, path.TrimStart('/'));
+                    if (File.Exists(file))
+                    {
+                        string ct = path.EndsWith(".json") ? "application/json; charset=utf-8" : "text/html; charset=utf-8";
+                        Respond(stream, 200, "OK", ct, File.ReadAllBytes(file), setCookie);
+                    }
+                    else Respond(stream, 404, "Not Found", "text/plain", Encoding.UTF8.GetBytes("not found"));
                     return;
                 }
                 if (method == "GET" && path == "/favicon.ico")
@@ -281,7 +423,7 @@ namespace SerialWeb
                         data = (encoding == "hex") ? FromHex(payload) : Encoding.UTF8.GetBytes(payload);
                     }
                     bool ok = SendUpstream(data);
-                    if (ok) BroadcastEvent("tx", data);
+                    if (ok) { BroadcastEvent("tx", data); EventJson("tx", data.Length + " bytes"); }
                     string json = "{\"ok\":" + (ok ? "true" : "false") + ",\"tx\":" + data.Length + "}";
                     Respond(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable",
                         "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json));
@@ -334,10 +476,17 @@ namespace SerialWeb
 
         private static void Respond(Stream s, int code, string reason, string contentType, byte[] body)
         {
+            Respond(s, code, reason, contentType, body, null);
+        }
+
+        private static void Respond(Stream s, int code, string reason, string contentType, byte[] body, string extraHeaders)
+        {
             string head = "HTTP/1.1 " + code + " " + reason + "\r\n" +
                           "Content-Type: " + contentType + "\r\n" +
                           "Content-Length: " + body.Length + "\r\n" +
                           "Cache-Control: no-store\r\n" +
+                          "Server: SerialHub/" + Version + "\r\n" +
+                          (string.IsNullOrEmpty(extraHeaders) ? "" : extraHeaders) +
                           "Connection: close\r\n\r\n";
             byte[] h = Encoding.ASCII.GetBytes(head);
             s.Write(h, 0, h.Length);
@@ -351,7 +500,9 @@ namespace SerialWeb
             lock (upLock) up = upstreamStream != null;
             int nViewers;
             lock (viewersLock) nViewers = viewers.Count;
-            return "{\"serial\":\"" + EscapeJson(serialDesc) + "\"," +
+            return "{\"version\":\"" + EscapeJson(Version) + "\"," +
+                   "\"serial\":\"" + EscapeJson(serialDesc) + "\"," +
+                   "\"auth\":" + (string.IsNullOrEmpty(token) ? "false" : "true") + "," +
                    "\"upstream\":" + (up ? "true" : "false") + "," +
                    "\"rx\":" + Interlocked.Read(ref rxBytes) + "," +
                    "\"tx\":" + Interlocked.Read(ref txBytes) + "," +

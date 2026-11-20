@@ -25,11 +25,13 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HOST = os.environ.get("SERIALHUB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SERIALHUB_PORT", "2101"))
 WEB = int(os.environ.get("SERIALHUB_WEB", "8080"))
+TOKEN = os.environ.get("SERIALHUB_TOKEN", "")
 
 ANSI_RE = re.compile(
     rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"      # OSC
@@ -55,6 +57,8 @@ def connect(host: str, port: int, timeout: float = 3.0) -> socket.socket:
 
 
 def http_json(path: str) -> dict:
+    if TOKEN:
+        path += ("&" if "?" in path else "?") + "token=" + urllib.parse.quote(TOKEN)
     # never go through a system proxy for the LAN address
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     url = "http://%s:%d%s" % (HOST, WEB, path)
@@ -217,11 +221,12 @@ def cmd_monitor(args) -> int:
 # ---------------------------------------------------------------- entry
 
 def main() -> int:
-    global HOST, PORT, WEB
+    global HOST, PORT, WEB, TOKEN
     ap = argparse.ArgumentParser(description="SerialHub command line client")
     ap.add_argument("--host", default=HOST, help="SerialHub host (default %s)" % HOST)
     ap.add_argument("--port", type=int, default=PORT, help="TCP port (default %d)" % PORT)
     ap.add_argument("--web", type=int, default=WEB, help="HTTP port (default %d)" % WEB)
+    ap.add_argument("--token", default=TOKEN, help="access token when the gateway requires one")
     ap.add_argument("--keep-ansi", action="store_true", help="do not strip ANSI escapes")
     ap.add_argument("--json", action="store_true", help="machine readable output")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -254,6 +259,7 @@ def main() -> int:
 
     args = ap.parse_args()
     HOST, PORT, WEB = args.host, args.port, args.web
+    TOKEN = args.token
     return args.func(args)
 
 

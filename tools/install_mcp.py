@@ -39,12 +39,22 @@ def run(cmd, dry):
         return 1
 
 
+def mcp_args(args):
+    out = ["--host", args.host]
+    if args.ports:
+        out += ["--ports", args.ports]
+    else:
+        out += ["--port", str(args.port), "--web", str(args.web)]
+    if args.token:
+        out += ["--token", args.token]
+    return out
+
+
 def claude_install(args, dry):
     if args.uninstall:
         run(["claude", "mcp", "remove", NAME], dry)
         return
-    run(["claude", "mcp", "add", NAME, "--", args.python, MCP,
-         "--host", args.host, "--port", str(args.port), "--web", str(args.web)], dry)
+    run(["claude", "mcp", "add", NAME, "--", args.python, MCP] + mcp_args(args), dry)
 
 
 def codex_config_path():
@@ -53,12 +63,12 @@ def codex_config_path():
 
 def codex_install(args, dry):
     path = codex_config_path()
+    toml_args = ", ".join('"%s"' % a.replace("\\", "\\\\") for a in mcp_args(args))
     block = (
         "\n[mcp_servers.%s]\n"
         'command = "%s"\n'
-        'args = ["%s", "--host", "%s", "--port", "%d", "--web", "%d"]\n'
-    ) % (NAME, args.python.replace("\\", "\\\\"), MCP.replace("\\", "\\\\"),
-         args.host, args.port, args.web)
+        "args = [%s]\n"
+    ) % (NAME, args.python.replace("\\", "\\\\"), toml_args)
 
     if args.uninstall:
         if not os.path.exists(path):
@@ -152,6 +162,8 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=2101)
     ap.add_argument("--web", type=int, default=8080)
     ap.add_argument("--python", default=sys.executable, help="python interpreter to record")
+    ap.add_argument("--token", default="", help="access token (when the gateway requires one)")
+    ap.add_argument("--ports", default="", help='multi-port spec, e.g. "com1=2101:8080,com2=2102:8081"')
     ap.add_argument("--uninstall", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="only print what would be done")
     ap.add_argument("--check", action="store_true", help="only test connectivity to the proxy")
@@ -162,7 +174,9 @@ def main() -> int:
 
     print("SerialHub MCP installer")
     print("  script : " + MCP)
-    print("  target : %s:%d (web %d)" % (args.host, args.port, args.web))
+    print("  target : %s  %s" % (args.host, args.ports or ("tcp %d / web %d" % (args.port, args.web))))
+    if args.token:
+        print("  token  : (set)")
     print("  python : " + args.python)
 
     have_claude = shutil.which("claude") is not None
@@ -174,8 +188,8 @@ def main() -> int:
     else:
         print("  claude CLI not found; run this yourself:")
         q = lambda s: '"%s"' % s if " " in s else s
-        print("  claude mcp add %s -- %s %s --host %s --port %d --web %d"
-              % (NAME, q(args.python), q(MCP), args.host, args.port, args.web))
+        cmd = " ".join(q(x) for x in ["claude", "mcp", "add", NAME, "--", args.python, MCP] + mcp_args(args))
+        print("  " + cmd)
 
     print("\n[2/3] Codex")
     if have_codex or os.path.exists(codex_config_path()):

@@ -105,18 +105,40 @@ python3 /opt/serialhub/tools/install_mcp.py --host 172.16.12.107
 
 ---
 
-## 3.5 多个串口时怎么接
+## 3.5 多个串口时怎么接（推荐：一个 MCP 管所有口）
 
 调试机上一个端口一套管线（见主 README「多串口」一节）：`COM7 → 2101/8080`、`COM12 → 2102/8081`。
 MCP 的**一个 server 实例只绑定一个 TCP 端口**，所以：
 
+**方式一（推荐）**：一个 MCP 实例管全部端口，工具里用 `port` 参数选口。
+
 ```bash
-# 板卡 A
-python3 install_mcp.py --host 172.16.12.107 --port 2101 --web 8080
-# 板卡 B（换名字，避免覆盖）
+python3 install_mcp.py --host 172.16.12.107 --ports "com1=2101:8080,com2=2102:8081"
+```
+
+生成的注册等价于：
+
+```bash
+claude mcp add serialhub -- python3 /opt/serialhub/tools/serialhub_mcp.py \
+    --host 172.16.12.107 --ports "com1=2101:8080,com2=2102:8081"
+```
+
+之后 Agent 调用时带上 `port`：
+
+```json
+{"name":"serial_expect","arguments":{"port":"com2","pattern":"#","send":"uname -a"}}
+```
+
+`serial_status(port="all")` 会一次返回所有端口的状态。
+
+**方式二**：每个端口一个 MCP 实例（名字不同即可）：
+
+```bash
 claude mcp add serialhub_b -- python3 /opt/serialhub/tools/serialhub_mcp.py \
     --host 172.16.12.107 --port 2102 --web 8081
 ```
+
+**网关开了令牌时**：所有方式都加 `--token 你的令牌`；`install_mcp.py` 直接传 `--token` 即可。
 
 两个 MCP 各自暴露 `serial_status/serial_read/serial_write/serial_expect`，
 Agent 会按名字（`serialhub` / `serialhub_b`）区分。

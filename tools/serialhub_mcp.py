@@ -22,11 +22,30 @@ import re
 import socket
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 HOST = os.environ.get("SERIALHUB_HOST", "127.0.0.1")
-PORT = int(os.environ.get("SERIALHUB_PORT", "2101"))
-WEB = int(os.environ.get("SERIALHUB_WEB", "8080"))
+TOKEN = os.environ.get("SERIALHUB_TOKEN", "")
+
+# name -> (tcp_port, web_port); a single-port setup ends up as {"default": (...)}
+PORTS = {}
+DEFAULT_PORT = None
+
+
+def add_port(name: str, tcp: int, web: int) -> None:
+    global DEFAULT_PORT
+    PORTS[name] = (tcp, web)
+    if DEFAULT_PORT is None:
+        DEFAULT_PORT = name
+
+
+def resolve(args: dict):
+    """Pick the port the tool call refers to; raise a helpful error otherwise."""
+    name = args.get("port") or DEFAULT_PORT
+    if name not in PORTS:
+        raise ValueError("未知端口 %r，可用：%s" % (name, ", ".join(sorted(PORTS))))
+    return PORTS[name]
 
 ANSI_RE = re.compile(
     rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
@@ -45,16 +64,18 @@ def to_text(data: bytes, strip: bool = True) -> str:
     return (strip_ansi(data) if strip else data).decode("utf-8", "replace")
 
 
-def connect(timeout: float = 3.0) -> socket.socket:
-    s = socket.create_connection((HOST, PORT), timeout=timeout)
+def connect(tcp_port: int, timeout: float = 3.0) -> socket.socket:
+    s = socket.create_connection((HOST, tcp_port), timeout=timeout)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     return s
 
 
-def http_json(path: str) -> dict:
+def http_json(path: str, web_port: int) -> dict:
     # never go through a system proxy for the LAN address
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    url = "http://%s:%d%s" % (HOST, WEB, path)
+    if TOKEN:
+        path += ("&" if "?" in path else "?") + "token=" + urllib.parse.quote(TOKEN)
+    url = "http://%s:%d%s" % (HOST, web_port, path)
     with opener.open(url, timeout=5) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
@@ -77,8 +98,23 @@ def payload_bytes(text: str, hex_mode: bool, crlf: bool) -> bytes:
 # ---------------------------------------------------------------- tools
 
 def tool_status(args: dict) -> str:
-    st = http_json("/api/status")
+    if args.get("port") in (None, "", "all") and len(PORTS) > 1:
+        out = {}
+        for name in sorted(PORTS):
+            tcp, web = PORTS[name]
+            try:
+                st = http_json("/api/status", web)
+                st["reachable"] = True
+            except Exception as exc:
+                st = {"reachable": False, "error": str(exc), "tcp": tcp, "web": web}
+            out[name] = st
+        return json.dumps(out, ensure_ascii=False, indent=2)
+    tcp, web = resolve(args)
+    st = http_json("/api/status", web)
     st["reachable"] = True
+    st["port_name"] = args.get("port") or DEFAULT_PORT
+    st["tcp"] = tcp
+    st["web"] = web
     return json.dumps(st, ensure_ascii=False, indent=2)
 
 
@@ -86,7 +122,8 @@ def tool_read(args: dict) -> str:
     seconds = float(args.get("seconds", 2))
     max_bytes = int(args.get("max_bytes", 65536))
     strip = bool(args.get("strip_ansi", True))
-    s = connect()
+    tcp, _web = resolve(args)
+    s = connect(tcp)
     data = b""
     end = time.time() + seconds
     s.settimeout(0.2)
@@ -112,7 +149,8 @@ def tool_write(args: dict) -> str:
                          str(args.get("encoding", "ascii")) == "hex",
                          bool(args.get("append_crlf", True)))
     wait = float(args.get("wait", 0.0))
-    s = connect()
+    tcp, _web = resolve(args)
+    s = connect(tcp)
     got = b""
     try:
         s.sendall(data)
@@ -141,7 +179,8 @@ def tool_expect(args: dict) -> str:
     use_regex = bool(args.get("regex", False))
     strip = bool(args.get("strip_ansi", True))
     send = args.get("send")
-    s = connect()
+    tcp, _web = resolve(args)
+    s = connect(tcp)
     data = b""
     matched = False
     try:
@@ -176,7 +215,7 @@ TOOLS = [
             "查询串口代理状态：串口是否打开、波特率、已连接客户端数、上游是否连通。"
             "调用其它串口工具前可先用它确认代理在运行。返回 JSON。"
         ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {"type": "object", "properties": {"port": {"type": "string", "description": "端口名（多串口时指定）；省略则用第一个/全部"}}, "additionalProperties": False},
         "handler": tool_status,
     },
     {
@@ -189,6 +228,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "port": {"type": "string", "description": "端口名（多串口时指定），省略用默认端口"},
                 "seconds": {"type": "number", "description": "读取时长，默认 2 秒"},
                 "max_bytes": {"type": "integer", "description": "最多读取字节数，默认 65536"},
                 "strip_ansi": {"type": "boolean", "description": "是否去掉 ANSI 控制序列，默认 true"},
@@ -206,6 +246,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "port": {"type": "string", "description": "端口名（多串口时指定），省略用默认端口"},
                 "data": {"type": "string", "description": "要发送的内容（文本或十六进制）"},
                 "encoding": {"type": "string", "enum": ["ascii", "hex"], "description": "默认 ascii"},
                 "append_crlf": {"type": "boolean", "description": "是否追加 CRLF，默认 true"},
@@ -225,6 +266,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "port": {"type": "string", "description": "端口名（多串口时指定），省略用默认端口"},
                 "pattern": {"type": "string", "description": "期望出现的文本（或正则）"},
                 "timeout": {"type": "number", "description": "最长等待秒数，默认 10"},
                 "send": {"type": "string", "description": "等待前先发送的指令（自动加 CRLF）"},
@@ -259,7 +301,7 @@ def handle(msg: dict) -> None:
         send({"jsonrpc": "2.0", "id": msg_id, "result": {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "serialhub", "version": "1.0.0"},
+            "serverInfo": {"name": "serialhub", "version": "1.1.0"},
         }})
         return
 
@@ -299,19 +341,52 @@ def handle(msg: dict) -> None:
         send(error(msg_id, -32601, "method not found: %s" % method))
 
 
+def parse_ports(spec: str) -> None:
+    """com1=2101:8080,com2=2102:8081  (name and web port are optional)"""
+    for item in spec.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name, _, rest = item.partition("=")
+        if not rest:
+            rest, name = name, "default"
+        tcp, _, web = rest.partition(":")
+        add_port(name.strip() or "default", int(tcp), int(web or 8080))
+
+
 def main() -> int:
-    global HOST, PORT, WEB
+    global HOST, TOKEN, DEFAULT_PORT
+    # JSON-RPC on stdio must be UTF-8 regardless of the Windows console codepage
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", newline="\n")
+        except Exception:
+            pass
     argv = sys.argv[1:]
     i = 0
+    explicit_name = False
     while i < len(argv):
         if argv[i] == "--host" and i + 1 < len(argv):
             HOST = argv[i + 1]; i += 2
+        elif argv[i] == "--token" and i + 1 < len(argv):
+            TOKEN = argv[i + 1]; i += 2
+        elif argv[i] == "--ports" and i + 1 < len(argv):
+            parse_ports(argv[i + 1]); explicit_name = True; i += 2
         elif argv[i] == "--port" and i + 1 < len(argv):
-            PORT = int(argv[i + 1]); i += 2
+            tcp = int(argv[i + 1])
+            web = 8080
+            if i + 3 < len(argv) and argv[i + 2] == "--web":
+                web = int(argv[i + 3]); i += 2
+            add_port("default", tcp, web); i += 2
         elif argv[i] == "--web" and i + 1 < len(argv):
-            WEB = int(argv[i + 1]); i += 2
+            i += 2
+        elif argv[i] in ("--version", "-v"):
+            sys.stdout.write("serialhub-mcp 1.1.0\n"); return 0
         else:
             i += 1
+    if not PORTS:
+        add_port("default", int(os.environ.get("SERIALHUB_PORT", "2101")),
+                 int(os.environ.get("SERIALHUB_WEB", "8080")))
 
     for line in sys.stdin:
         line = line.strip()

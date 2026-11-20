@@ -123,6 +123,11 @@
     .app{flex-direction:column}
     .side{width:auto;flex:0 0 auto;border-left:0;border-top:1px solid var(--line);max-height:45vh}
   }
+body.embed header, body.embed aside.side, body.embed .toolbar, body.embed .sendrow,
+body.embed #sendbar, body.embed .sendbar, body.embed footer { display: none !important; }
+body.embed main, body.embed .main, body.embed .content { padding: 0 !important; margin: 0 !important; height: 100vh !important; }
+body.embed #term, body.embed .term, body.embed .termwrap { border-radius: 0 !important; height: 100vh !important; }
+body.embed body, body.embed { background: #0d1117; }
 </style>
 </head>
 <body class="mode-both">
@@ -257,6 +262,7 @@
   }
   var qsTheme = null;
   try { qsTheme = new URLSearchParams(location.search).get('theme'); } catch(e){}
+try { if (new URLSearchParams(location.search).get('embed')) document.body.classList.add('embed'); } catch(e){}
   var savedTheme = qsTheme || localStorage.getItem('sh.theme') || 'github';
   applyTheme(savedTheme);
   document.getElementById('theme').onchange = function(){ applyTheme(this.value); };

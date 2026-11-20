@@ -54,7 +54,6 @@ Source: "..\tools\*";         DestDir: "{app}\tools"; Flags: ignoreversion recur
 
 [Dirs]
 Name: "{app}\logs"; Permissions: users-modify
-Name: "{app}\etc";  Permissions: users-modify
 
 [Icons]
 Name: "{group}\SerialHub 串口代理"; Filename: "{app}\SerialHub.exe"; WorkingDir: "{app}"; Comment: "串口网络代理控制面板"
@@ -81,9 +80,9 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SerialHub Web TCP 8080"""; Flags: runhidden waituntilterminated; RunOnceId: "Fw8080b"
 
 [UninstallDelete]
+; note: etc\ is kept on purpose - it holds the user port configuration
 Type: filesandordirs; Name: "{app}\logs"
 Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\docs"
 Type: filesandordirs; Name: "{app}\clients"
-Type: filesandordirs; Name: "{app}\etc"

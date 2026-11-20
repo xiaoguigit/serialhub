@@ -15,11 +15,20 @@ namespace SerialHubUi
     {
         private readonly List<Profile> profiles;
         private readonly Dictionary<string, ProfileRunner> runners = new Dictionary<string, ProfileRunner>();
+        private readonly HashSet<string> wanted = new HashSet<string>();
+        private readonly Dictionary<string, int> restarts = new Dictionary<string, int>();
+        private readonly Dictionary<string, DateTime> nextTry = new Dictionary<string, DateTime>();
+        private readonly Dictionary<string, string> lastError = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> traffic = new Dictionary<string, string>();
+        private volatile bool trafficBusy;
+        private NotifyIcon tray;
+        private bool exitRequested;
+        private DateTime lastTrafficPoll = DateTime.MinValue;
 
         private ListView list;
         private ComboBox cmbPort, cmbBaud, cmbData, cmbParity, cmbStop, cmbFlow;
         private NumericUpDown numTcp, numWeb;
-        private Button btnStartSel, btnStopSel, btnStartAll, btnStopAll, btnAdd, btnDel, btnSave, btnRefreshPorts;
+        private Button btnStartSel, btnStopSel, btnRestart, btnStartAll, btnStopAll, btnAdd, btnDel, btnSave, btnRefreshPorts;
         private Label lblHint, lblTap;
         private TabControl tabs;
         private TermView termView;
@@ -42,7 +51,7 @@ namespace SerialHubUi
         {
             profiles = ProfileStore.Load();
 
-            Text = "SerialHub 多串口代理 v" + Paths.Version;
+            Text = "SerialHub 多串口代理 v" + Paths.Version + (Paths.Build.Length > 0 ? "  ·  build " + Paths.Build : "");
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -57,6 +66,7 @@ namespace SerialHubUi
             SaveProfiles();
             RefreshList(0);
             LoadSelected();
+            WritePortsJson();
 
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 1000;
@@ -70,7 +80,7 @@ namespace SerialHubUi
         {
             var gbList = new GroupBox();
             gbList.Text = "串口端口（每个端口一行，各自独立的 TCP / Web 端口）";
-            gbList.SetBounds(12, 8, 956, 196);
+            gbList.SetBounds(12, 8, 956, 206);
             gbList.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbList);
 
@@ -79,7 +89,7 @@ namespace SerialHubUi
             list.FullRowSelect = true;
             list.HideSelection = false;
             list.MultiSelect = false;
-            list.SetBounds(10, 22, 812, 164);
+            list.SetBounds(10, 22, 812, 172);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             list.Columns.Add("名称", 100);
             list.Columns.Add("串口", 80);
@@ -88,25 +98,28 @@ namespace SerialHubUi
             list.Columns.Add("Web", 60);
             list.Columns.Add("状态", 430);
             list.SelectedIndexChanged += delegate { LoadSelected(); };
+            list.DoubleClick += delegate { OpenSelectedWeb(); };
             gbList.Controls.Add(list);
 
             int bx = 830, by = 22;
-            btnStartSel = MiniButton(gbList, "启动选中", bx, by, 112);
+            btnStartSel = MiniButton(gbList, "启动选中", bx, by, 112, 24);
             btnStartSel.Click += delegate { StartSelected(); };
-            btnStopSel = MiniButton(gbList, "停止选中", bx, by + 30, 112);
+            btnStopSel = MiniButton(gbList, "停止选中", bx, by + 26, 112, 24);
             btnStopSel.Click += delegate { StopSelected(); };
-            btnStartAll = MiniButton(gbList, "全部启动", bx, by + 62, 112);
+            btnRestart = MiniButton(gbList, "重启选中", bx, by + 52, 112, 24);
+            btnRestart.Click += delegate { RestartSelected(); };
+            btnStartAll = MiniButton(gbList, "全部启动", bx, by + 78, 112, 24);
             btnStartAll.Click += delegate { StartAll(); };
-            btnStopAll = MiniButton(gbList, "全部停止", bx, by + 92, 112);
+            btnStopAll = MiniButton(gbList, "全部停止", bx, by + 104, 112, 24);
             btnStopAll.Click += delegate { StopAll(); };
-            btnAdd = MiniButton(gbList, "新增", bx, by + 128, 52);
+            btnAdd = MiniButton(gbList, "新增", bx, by + 130, 52, 24);
             btnAdd.Click += delegate { AddProfile(); };
-            btnDel = MiniButton(gbList, "删除", bx + 58, by + 128, 54);
+            btnDel = MiniButton(gbList, "删除", bx + 58, by + 130, 54, 24);
             btnDel.Click += delegate { RemoveProfile(); };
 
             var gbSet = new GroupBox();
             gbSet.Text = "选中端口的设置";
-            gbSet.SetBounds(12, 212, 956, 96);
+            gbSet.SetBounds(12, 222, 956, 96);
             gbSet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbSet);
 
@@ -173,7 +186,7 @@ namespace SerialHubUi
 
             var gbMon = new GroupBox();
             gbMon.Text = "监视（跟随选中的端口）";
-            gbMon.SetBounds(12, 314, 956, 394);
+            gbMon.SetBounds(12, 324, 956, 388);
             gbMon.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(gbMon);
 
@@ -296,6 +309,13 @@ namespace SerialHubUi
             return b;
         }
 
+        private static Button MiniButton(Control parent, string text, int x, int y, int w, int h)
+        {
+            var b = MakeButton(text, x, y, w, h);
+            parent.Controls.Add(b);
+            return b;
+        }
+
         private static Button MiniButton(Control parent, string text, int x, int y, int w)
         {
             var b = MakeButton(text, x, y, w, 26);
@@ -406,7 +426,49 @@ namespace SerialHubUi
             p.EnableWeb = p.WebPort > 0;
         }
 
-        private void SaveProfiles() { ProfileStore.Save(profiles); }
+        private bool SaveProfiles()
+        {
+            string err = ValidateProfiles();
+            if (err != null)
+            {
+                lblHint.Text = "⚠ " + err;
+                lblHint.ForeColor = Color.FromArgb(198, 40, 40);
+                return false;
+            }
+            lblHint.Text = "提示：停止后串口立即释放；Web 端口 0 = 不启用网页。";
+            lblHint.ForeColor = Color.FromArgb(110, 118, 129);
+            try { ProfileStore.Save(profiles); } catch { }
+            WritePortsJson();
+            return true;
+        }
+
+        private void WritePortsJson() { HubFiles.WritePortsJson(profiles, Paths.WebRoot, Paths.Version); }
+        private string ValidateProfiles()
+        {
+            var ports = new Dictionary<string, string>();
+            var tcps = new Dictionary<int, string>();
+            var webs = new Dictionary<int, string>();
+            foreach (var p in profiles)
+            {
+                if (string.IsNullOrEmpty(p.Port)) return p.Name + "：串口不能为空";
+                string key = p.Port.ToUpperInvariant();
+                if (ports.ContainsKey(key)) return "串口 " + p.Port + " 被 " + ports[key] + " 和 " + p.Name + " 重复使用";
+                ports[key] = p.Name;
+
+                if (tcps.ContainsKey(p.TcpPort)) return "TCP 端口 " + p.TcpPort + " 被 " + tcps[p.TcpPort] + " 和 " + p.Name + " 重复使用";
+                tcps[p.TcpPort] = p.Name;
+
+                if (p.EnableWeb)
+                {
+                    if (webs.ContainsKey(p.WebPort)) return "Web 端口 " + p.WebPort + " 被 " + webs[p.WebPort] + " 和 " + p.Name + " 重复使用";
+                    webs[p.WebPort] = p.Name;
+                }
+                if (p.TcpPort == p.WebPort) return p.Name + "：TCP 端口和 Web 端口不能相同";
+            }
+            foreach (var kv in webs)
+                if (tcps.ContainsKey(kv.Key)) return "Web 端口 " + kv.Key + " 与 " + tcps[kv.Key] + " 的 TCP 端口冲突";
+            return null;
+        }
 
         private void AddProfile()
         {
@@ -422,6 +484,7 @@ namespace SerialHubUi
             SaveProfiles();
             RefreshList(profiles.Count - 1);
             LoadSelected();
+            WritePortsJson();
         }
 
         private void RemoveProfile()
@@ -434,6 +497,7 @@ namespace SerialHubUi
             SaveProfiles();
             RefreshList(0);
             LoadSelected();
+            WritePortsJson();
         }
 
         // ---------------------------------------------------------------- running
@@ -441,9 +505,21 @@ namespace SerialHubUi
         private void StartSelected()
         {
             ApplyControls();
-            SaveProfiles();
+            if (!SaveProfiles()) return;
             var p = Selected;
             if (p == null) return;
+            Start(p);
+            RefreshCurrent();
+        }
+
+        private void RestartSelected()
+        {
+            var p = Selected;
+            if (p == null) return;
+            bool wasWanted = wanted.Contains(p.Section);
+            Stop(p);
+            System.Threading.Thread.Sleep(400);
+            if (wasWanted) wanted.Add(p.Section);
             Start(p);
             RefreshCurrent();
         }
@@ -451,17 +527,27 @@ namespace SerialHubUi
         private void Start(Profile p)
         {
             ProfileRunner r;
-            if (runners.TryGetValue(p.Section, out r) && r != null && r.IsRunning) return;
+            if (runners.TryGetValue(p.Section, out r) && r != null && r.IsRunning)
+            {
+                wanted.Add(p.Section);
+                return;
+            }
             if (r != null) r.Stop();
             try
             {
                 runners[p.Section] = ProfileRunner.Start(p, Paths.WebRoot, Paths.LogDir);
+                wanted.Add(p.Section);
+                restarts[p.Section] = 0;
+                nextTry.Remove(p.Section);
+                lastError.Remove(p.Section);
+                Event(p.Section, "start", "ok");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(p.Name + " 启动失败: " + ex.Message, "SerialHub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                restarts.Remove(p.Section);
+                lastError[p.Section] = ex.Message;
+                Event(p.Section, "start_failed", ex.Message);
             }
-            RefreshCurrent();
         }
 
         private void StopSelected()
@@ -473,15 +559,48 @@ namespace SerialHubUi
 
         private void Stop(Profile p)
         {
+            wanted.Remove(p.Section);
+            restarts.Remove(p.Section);
+            nextTry.Remove(p.Section);
+            lastError.Remove(p.Section);
+
             ProfileRunner r;
-            if (runners.TryGetValue(p.Section, out r) && r != null) r.Stop();
-            runners.Remove(p.Section);
+            if (runners.TryGetValue(p.Section, out r))
+            {
+                if (r != null) r.Stop();
+                runners.Remove(p.Section);
+            }
+            else
+            {
+                // instance started outside the panel (script / scheduled task)
+                KillListeners(p.TcpPort);
+                if (p.EnableWeb) KillListeners(p.WebPort);
+            }
+            Event(p.Section, "stop", "ok");
+        }
+
+        private static void KillListeners(int port)
+        {
+            foreach (int pid in PortOwner.ListeningPids(port))
+            {
+                try
+                {
+                    var pr = Process.GetProcessById(pid);
+                    string n = pr.ProcessName.ToLowerInvariant();
+                    if (n == "hub4com" || n == "serialweb")
+                    {
+                        pr.Kill();
+                        pr.WaitForExit(1500);
+                    }
+                }
+                catch { }
+            }
         }
 
         private void StartAll()
         {
             ApplyControls();
-            SaveProfiles();
+            if (!SaveProfiles()) return;
             foreach (var p in profiles) Start(p);
             RefreshCurrent();
         }
@@ -497,13 +616,66 @@ namespace SerialHubUi
             int sel = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : 0;
             RefreshList(sel);
             LoadSelected();
+            WritePortsJson();
         }
 
         private bool AnyRunning()
         {
             foreach (var r in runners.Values) if (r != null && r.IsRunning) return true;
-            return false;
+            return AnyWanted();
         }
+
+        private bool AnyWanted() { return wanted.Count > 0; }
+
+        /// <summary>Restart profiles the user asked for when their process died.</summary>
+        private void HealthCheck()
+        {
+            if (wanted.Count == 0) return;
+            foreach (string sec in new List<string>(wanted))
+            {
+                var p = profiles.Find(x => x.Section == sec);
+                if (p == null) { wanted.Remove(sec); continue; }
+                ProfileRunner r;
+                bool alive = runners.TryGetValue(sec, out r) && r != null && r.IsRunning;
+                if (alive) continue;
+
+                DateTime due;
+                if (nextTry.TryGetValue(sec, out due) && DateTime.Now < due) continue;
+
+                int n;
+                restarts.TryGetValue(sec, out n);
+                if (n >= 5)
+                {
+                    lastError[sec] = "连续启动失败 5 次，已停止自动重启";
+                    wanted.Remove(sec);
+                    if (r != null) r.Stop();
+                    runners.Remove(sec);
+                    Event(sec, "restart_gaveup", "5 attempts");
+                    continue;
+                }
+                restarts[sec] = n + 1;
+                nextTry[sec] = DateTime.Now.AddSeconds(Math.Min(30, 2 << Math.Min(4, n)));
+                if (r != null) r.Stop();
+                runners.Remove(sec);
+                Event(sec, "restart", "attempt " + (n + 1));
+                Start(p);
+                wanted.Add(sec);
+            }
+        }
+
+        private void Event(string section, string kind, string detail)
+        {
+            try
+            {
+                string line = "{\"ts\":\"" + DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz") +
+                              "\",\"app\":\"SerialHub\",\"ver\":\"" + Paths.Version +
+                              "\",\"profile\":\"" + section + "\",\"event\":\"" + kind +
+                              "\",\"detail\":\"" + (detail ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}\r\n";
+                LogRotator.Append(Paths.LogDir + @"\events.jsonl", line);
+            }
+            catch { }
+        }
+
 
         // ---------------------------------------------------------------- monitor
 
@@ -764,8 +936,94 @@ namespace SerialHubUi
             catch { }
         }
 
+        private void OpenSelectedWeb()
+        {
+            var p = Selected;
+            if (p == null || !p.EnableWeb) return;
+            string url = "http://127.0.0.1:" + p.WebPort + "/";
+            if (!string.IsNullOrEmpty(HubConfig.Token))
+                url += "?token=" + Uri.EscapeDataString(HubConfig.Token);
+            try { Process.Start(url); } catch { }
+        }
+
+        private void SetTray()
+        {
+            tray = new NotifyIcon();
+            tray.Icon = Icon != null ? Icon : SystemIcons.Application;
+            tray.Text = "SerialHub v" + Paths.Version;
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("显示面板", null, delegate { ShowPanel(); });
+            menu.Items.Add("全部启动", null, delegate { StartAll(); });
+            menu.Items.Add("全部停止", null, delegate { StopAll(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("退出", null, delegate { exitRequested = true; Close(); });
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += delegate { ShowPanel(); };
+            tray.Visible = true;
+        }
+
+        private void ShowPanel()
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        private static string Human(long n)
+        {
+            if (n < 1024) return n + "B";
+            if (n < 1024 * 1024) return (n / 1024.0).ToString("0.0") + "K";
+            return (n / 1024.0 / 1024.0).ToString("0.0") + "M";
+        }
+
+        private void PollTraffic()
+        {
+            if (trafficBusy) return;
+            trafficBusy = true;
+            var snapshot = new List<Profile>(profiles);
+            var th = new Thread(delegate()
+            {
+                try
+                {
+                    foreach (var p in snapshot)
+                    {
+                        if (!p.EnableWeb || !IsListening(p.WebPort)) { traffic[p.Section] = ""; continue; }
+                        try
+                        {
+                            var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + p.WebPort + "/api/status");
+                            req.Proxy = null;
+                            req.Timeout = 900;
+                            string json;
+                            using (var resp = req.GetResponse())
+                            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                                json = sr.ReadToEnd();
+                            long rx = MatchLong(json, "rx"), tx = MatchLong(json, "tx"), cli = MatchLong(json, "viewers");
+                            traffic[p.Section] = "  ↓" + Human(rx) + " ↑" + Human(tx) + " · " + cli + "cli";
+                        }
+                        catch { traffic[p.Section] = ""; }
+                    }
+                }
+                finally { trafficBusy = false; }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private static long MatchLong(string json, string key)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(json, "\"" + key + "\":(\\d+)");
+            long v;
+            return m.Success && long.TryParse(m.Groups[1].Value, out v) ? v : 0;
+        }
+
         private void OnTick()
         {
+            HealthCheck();
+            if ((DateTime.Now - lastTrafficPoll).TotalSeconds >= 2)
+            {
+                lastTrafficPoll = DateTime.Now;
+                PollTraffic();
+            }
             for (int i = 0; i < profiles.Count && i < list.Items.Count; i++)
             {
                 string s = StatusOf(profiles[i]);
@@ -776,6 +1034,13 @@ namespace SerialHubUi
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (!exitRequested && e.CloseReason == CloseReason.UserClosing && AnyWanted())
+            {
+                Hide();
+                e.Cancel = true;
+                if (tray != null) tray.ShowBalloonTip(1500, "SerialHub", "仍在后台运行，双击托盘图标可恢复面板", ToolTipIcon.Info);
+                return;
+            }
             if (AnyRunning())
             {
                 var r = MessageBox.Show("还有端口在运行，退出会停止全部代理并释放串口。确定退出吗？",
@@ -784,6 +1049,7 @@ namespace SerialHubUi
                 StopAll();
             }
             StopTap();
+            if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             base.OnFormClosing(e);
         }
     }
@@ -804,6 +1070,8 @@ namespace SerialHubUi
                         try { foreach (var pr in Process.GetProcessesByName(name)) { try { pr.Kill(); } catch { } } }
                         catch { }
                     }
+                    System.Threading.Thread.Sleep(600);
+                    HubFiles.WritePortsJson(profiles, Paths.WebRoot, Paths.Version);
                     Environment.Exit(0);
                 }
                 if (cmd == "--start")
@@ -813,6 +1081,7 @@ namespace SerialHubUi
                         try { ProfileRunner.Start(p, Paths.WebRoot, Paths.LogDir); }
                         catch (Exception ex) { Console.Error.WriteLine(p.Name + ": " + ex.Message); }
                     }
+                    HubFiles.WritePortsJson(profiles, Paths.WebRoot, Paths.Version);
                     Environment.Exit(0);
                 }
                 if (cmd == "--status")

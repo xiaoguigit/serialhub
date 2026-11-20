@@ -205,6 +205,29 @@ cd C:\serialhub
 
 ---
 
+### 3.1 面板里还有这些
+
+| 功能 | 说明 |
+|---|---|
+| **重启选中** | 改完设置不用手动停再起 |
+| **自动重启** | 端口进程异常退出后自动拉起，2/4/8/16/30 秒退避，连续 5 次失败才放弃（状态列显示「错误」） |
+| **外部实例识别** | 用脚本/计划任务起来的端口显示「运行中（外部启动）」，停止时会按 TCP 端口找到进程杀掉 |
+| **端口查重** | 保存时检查串口、TCP、Web 端口是否重复，冲突时红字提示且不写盘 |
+| **流量显示** | 状态列附带 `↓RX ↑TX · 客户端数`，每 2 秒刷新 |
+| **托盘** | 关闭窗口最小化到托盘；托盘菜单可显示面板 / 全部启动 / 全部停止 / 退出 |
+| **双击端口行** | 直接打开该端口的监控页（带令牌） |
+
+### 3.2 日志
+
+| 文件 | 内容 |
+|---|---|
+| `logs\hub4com-<端口>.log` | 每个端口的引擎输出 |
+| `logs\serialweb-<端口>.log` | 每个端口的 Web 网关日志 |
+| `logs\events.jsonl` | 面板的结构化事件（启动/停止/重启/失败），一行一个 JSON |
+| `logs\serialweb-events.jsonl` | 网关事件（监听、上游连接、发送字节数） |
+| `logs\panel-send.log` | 面板发出的每个字节（排查键位问题） |
+
+日志按 **10 MB × 3 份**自动轮转（`xxx.log` → `xxx.log.1` → `xxx.log.2`），不会无限增长。
 ## 4. 可视化看数据的三种方式
 
 ### 4.1 浏览器（推荐）
@@ -279,6 +302,29 @@ http://172.16.12.107:8080/
 
 ![Nord 主题](docs/monitor-nord.png)
 
+### 4.1b 端口总览页（多串口推荐）
+
+配置了多个端口后，打开 **`http://<调试机>:<任一 Web 端口>/hub.html`** 就是一张总览：
+每个端口一张卡片，内嵌实时终端（`?view=term&embed=1`），点标题右侧「打开」进入单端口完整页面。
+
+- 数据来源：面板写的 `web\ports.json`，也可通过 **`GET /api/ports`** 直接取 JSON
+- 关闭网页的端口（`web_port=0`）不会出现在总览里
+- 卡片上的绿点表示该端口的 TCP 是否在监听
+
+![端口总览](docs/hub.png)
+
+### 4.1c 访问令牌（可选）
+
+在 `etc\serialhub.ini` 里加一段就为所有端口开启鉴权：
+
+```ini
+[hub]
+token=换成你自己的随机串
+```
+
+开启后：页面、`/api/status`、`/api/send`、SSE 全部要求令牌。第一次用
+`http://<调试机>:8080/?token=xxx` 打开，服务端会种一个 Cookie（按主机名，8081/8082 同样生效）；
+命令行和 MCP 用 `--token xxx`。没带令牌返回 `401`。
 ### 4.2 本机 / Windows 命令行监视
 
 ```powershell
@@ -515,6 +561,21 @@ SHA256 `98A5FFD853FEE50FF9CC54B7B8C31AC271705C873843A6BA9026C3D0A69BDAAF`；
 
 ---
 
+## 9.5 回归测试
+
+一条命令跑完单元 + 冒烟 + 打包检查（需要本机有可用的串口配置）：
+
+```powershell
+.\tests\run-all.ps1
+```
+
+| 步骤 | 内容 |
+|---|---|
+| build | 编译面板与网关 |
+| ansi vectors | 13 条 VT100 用例（`tests\ansi-vectors.txt`），C# 终端逐条比对屏幕内容 |
+| mcp smoke | MCP 握手、tools/list、status/expect/write |
+| cli smoke | `serialctl.py` 的 status 与 write |
+| package sanity | 安装包/绿色包存在，且包含 `tools\serialhub_mcp.py`、`web\hub.html` |
 ## 10. 版本管理（Git）
 
 `C:\serialhub` 本身就是一个本地 git 仓库（已初始化并提交），日常改动用它留痕：
@@ -543,6 +604,30 @@ git tag v1.1.0             :: 打版本标签
 > `build.ps1` 会用系统自带的 `csc.exe` 编译，并从 `vendor\hub4com-386.zip` 解出引擎，
 > 所以新机器上只要有 Windows + 本仓库，就能完整重建，不依赖外网。
 
+## 10.5 版本管理
+
+版本号在仓库根目录的 `VERSION` 里（语义化版本：`主.次.修订`）。
+
+```powershell
+.\bump.ps1 patch        # 1.1.0 -> 1.1.1
+.\bump.ps1 minor        # 1.1.0 -> 1.2.0（会在 CHANGELOG.md 顶部插入一节）
+.\bump.ps1 1.4.2        # 直接指定
+.\bump.ps1 minor -Tag   # 顺便提交并打 git tag v1.2.0
+.\release.ps1           # 重新生成 exe、安装包、绿色包
+```
+
+构建时 `build.ps1` 会：
+
+- 生成 `obj\VersionInfo.cs`（`AssemblyVersion` / `AssemblyFileVersion` / `AssemblyInformationalVersion`）
+- 版本串形如 `1.1.0+16.d681cb6`（`+构建号.git短哈希`），写在 exe 属性、面板标题、`/api/status`、网页页脚
+- 安装包文件名与 Inno 的 `AppVersion` 都取 `VERSION`
+
+查版本：
+
+```powershell
+(Get-Item .\SerialHub.exe).VersionInfo.ProductVersion
+.\bin\serialweb.exe --version
+```
 ## 11. 打包与部署
 
 ```powershell

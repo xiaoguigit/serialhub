@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SerialHub · 端口总览</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --line: #30363d; --fg: #c9d1d9; --dim: #8b949e;
+    --accent: #3d8bff; --ok: #2ea043; --off: #6e7681;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 20px;
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  header img { width: 26px; height: 26px; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .ver { color: var(--dim); font-size: 12px; }
+  header .spacer { flex: 1; }
+  header button { background: var(--card); color: var(--fg); border: 1px solid var(--line);
+                  border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  header button:hover { border-color: var(--accent); }
+  main { padding: 18px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
+  .card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+  .card h2 { margin: 0; padding: 10px 12px; font-size: 14px; display: flex; align-items: center; gap: 8px;
+             border-bottom: 1px solid var(--line); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .dot.on { background: var(--ok); }
+  .meta { margin-left: auto; color: var(--dim); font-size: 12px; font-weight: 400; }
+  .meta a { color: var(--accent); text-decoration: none; margin-left: 10px; }
+  iframe { display: block; width: 100%; height: 300px; border: 0; background: #0d1117; }
+  .empty { padding: 40px; text-align: center; color: var(--dim); grid-column: 1 / -1; }
+  .empty code { background: #1f2428; padding: 2px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="/favicon.ico" alt="">
+  <h1>SerialHub 端口总览</h1>
+  <span class="ver" id="ver"></span>
+  <span class="spacer"></span>
+  <button id="refresh">刷新</button>
+</header>
+<main id="grid"><div class="empty">加载中…</div></main>
+
+<script>
+(function () {
+  var grid = document.getElementById('grid');
+  var ver = document.getElementById('ver');
+  var host = location.hostname;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  function load() {
+    fetch('/ports.json?ts=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (data.version) ver.textContent = 'v' + data.version;
+        var list = (data.ports || []).filter(function (p) { return p.web > 0; });
+        if (!list.length) {
+          grid.innerHTML = '<div class="empty">还没有启用网页的端口。<br>' +
+            '在控制面板里配置 <code>Web 端口</code> 后即可在这里看到。</div>';
+          return;
+        }
+        grid.innerHTML = list.map(function (p) {
+          var url = '//' + host + ':' + p.web + '/?view=term&embed=1';
+          return '<section class="card">' +
+            '<h2><span class="dot ' + (p.running ? 'on' : '') + '"></span>' +
+            esc(p.name) + ' <span class="meta">' + esc(p.serial) +
+            ' · tcp ' + p.tcp + ' · web ' + p.web +
+            '<a href="' + url + '" target="_blank" rel="noopener">打开</a></span></h2>' +
+            '<iframe src="' + url + '" loading="lazy" title="' + esc(p.name) + '"></iframe>' +
+            '</section>';
+        }).join('');
+      })
+      .catch(function (e) {
+        grid.innerHTML = '<div class="empty">读取 ports.json 失败：' + esc(e.message) +
+          '<br><span style="opacity:.7">只有通过 SerialHub 的 web 网关访问时才有这个文件。</span></div>';
+      });
+  }
+
+  document.getElementById('refresh').addEventListener('click', load);
+  load();
+  setInterval(load, 8000);
+})();
+</script>
+</body>
+</html>

@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -22,18 +23,40 @@ namespace SerialHubUi
         public static readonly string LogDir = Root + @"\logs";
         public static readonly string Log = LogDir + @"\hub4com.log";
         public static readonly string WebLog = LogDir + @"\serialweb.log";
-        public static readonly string Version = ReadVersion();
+        public static readonly string BuildInfo = ReadBuildInfo();
+        public static readonly string Version = ShortVersion(BuildInfo);
+        public static readonly string Build = BuildInfo.IndexOf('+') >= 0 ? BuildInfo.Substring(BuildInfo.IndexOf('+') + 1) : "";
 
-        private static string ReadVersion()
+        private static string ReadBuildInfo()
         {
+            try
+            {
+                var asm = typeof(Paths).Assembly;
+                var inf = (System.Reflection.AssemblyInformationalVersionAttribute)
+                    System.Attribute.GetCustomAttribute(asm, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+                if (inf != null && !string.IsNullOrEmpty(inf.InformationalVersion)) return inf.InformationalVersion;
+            }
+            catch { }
             try
             {
                 string f = Root + @"\VERSION";
                 if (File.Exists(f)) return File.ReadAllText(f).Trim();
             }
             catch { }
-            return "dev";
+            return "0.0.0";
         }
+
+        private static string ShortVersion(string info)
+        {
+            int plus = info.IndexOf('+');
+            return plus > 0 ? info.Substring(0, plus) : info;
+        }
+    }
+
+    /// <summary>Settings shared by all profiles ([hub] section).</summary>
+    internal static class HubConfig
+    {
+        public static string Token = "";
     }
 
     /// <summary>One serial port = one profile (own TCP port and web port).</summary>
@@ -123,6 +146,11 @@ namespace SerialHubUi
                 p.EnableWeb = Get(w, "enabled", "1") != "0";
                 list.Add(p);
             }
+            if (values.ContainsKey("hub"))
+            {
+                string tk;
+                if (values["hub"].TryGetValue("token", out tk)) HubConfig.Token = tk;
+            }
             if (list.Count == 0)
             {
                 list.Add(new Profile());
@@ -148,6 +176,10 @@ namespace SerialHubUi
             sb.AppendLine("# SerialHub configuration - one [com*] section per serial port");
             sb.AppendLine("# Edit in the control panel; restart the profile to apply.");
             sb.AppendLine();
+            sb.AppendLine("[hub]");
+            sb.AppendLine("# optional access token for all web monitors (/api/* and pages)");
+            sb.AppendLine("token=" + HubConfig.Token);
+            sb.AppendLine();
             foreach (var p in profiles)
             {
                 sb.AppendLine("[" + p.Section + "]");
@@ -166,6 +198,128 @@ namespace SerialHubUi
             }
             Directory.CreateDirectory(Path.GetDirectoryName(Paths.Ini));
             File.WriteAllText(Paths.Ini, sb.ToString());
+        }
+    }
+
+    /// <summary>10 MB x 3 rotating text log shared by all writers.</summary>
+    internal static class LogRotator
+    {
+        private const long MaxBytes = 10L * 1024 * 1024;
+        private const int Keep = 3;
+        private static readonly object gate = new object();
+
+        public static void Append(string path, string text)
+        {
+            try
+            {
+                lock (gate)
+                {
+                    var fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length > MaxBytes)
+                    {
+                        for (int i = Keep - 1; i >= 1; i--)
+                        {
+                            string src = path + "." + i, dst = path + "." + (i + 1);
+                            if (File.Exists(src)) { if (File.Exists(dst)) File.Delete(dst); File.Move(src, dst); }
+                        }
+                        if (File.Exists(path + ".1")) File.Delete(path + ".1");
+                        File.Move(path, path + ".1");
+                    }
+                    File.AppendAllText(path, text);
+                }
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Map a listening TCP port to the owning process (no WMI, no admin).</summary>
+    internal static class PortOwner
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW_OWNER_PID
+        {
+            public uint state;
+            public uint localAddr;
+            public uint localPort;
+            public uint remoteAddr;
+            public uint remotePort;
+            public uint owningPid;
+        }
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int dwOutBufLen,
+            bool sort, int ipVersion, int tblClass, uint reserved);
+
+        public static List<int> ListeningPids(int port)
+        {
+            var result = new List<int>();
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 4, 0);
+            if (size <= 0) return result;
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(buf, ref size, false, 2, 4, 0) != 0) return result;
+                int rows = Marshal.ReadInt32(buf);
+                IntPtr p = (IntPtr)((long)buf + 4);
+                int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                for (int i = 0; i < rows; i++)
+                {
+                    var row = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(p, typeof(MIB_TCPROW_OWNER_PID));
+                    int localPort = (int)(((row.localPort & 0xFF) << 8) | ((row.localPort >> 8) & 0xFF));
+                    if (localPort == port && row.state == 2)       // MIB_TCP_STATE_LISTEN
+                    {
+                        int pid = (int)row.owningPid;
+                        if (pid > 0 && !result.Contains(pid)) result.Add(pid);
+                    }
+                    p = (IntPtr)((long)p + rowSize);
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+            return result;
+        }
+    }
+
+    /// <summary>Shared files the web gateways serve (ports catalogue).</summary>
+    internal static class HubFiles
+    {
+        public static void WritePortsJson(List<Profile> profiles, string webRoot, string version)
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                sb.Append("{\"version\":\"").Append(version).Append("\",\"updated\":\"")
+                  .Append(DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"))
+                  .Append("\",\"auth\":").Append(string.IsNullOrEmpty(HubConfig.Token) ? "false" : "true")
+                  .Append(",\"ports\":[");
+                for (int i = 0; i < profiles.Count; i++)
+                {
+                    var p = profiles[i];
+                    if (i > 0) sb.Append(',');
+                    sb.Append("{\"section\":\"").Append(p.Section)
+                      .Append("\",\"name\":\"").Append(p.Name)
+                      .Append("\",\"serial\":\"").Append(p.Desc)
+                      .Append("\",\"tcp\":").Append(p.TcpPort)
+                      .Append(",\"web\":").Append(p.EnableWeb ? p.WebPort : 0)
+                      .Append(",\"running\":").Append(IsListening(p.TcpPort) ? "true" : "false")
+                      .Append('}');
+                }
+                sb.Append("]}");
+                Directory.CreateDirectory(webRoot);
+                File.WriteAllText(Path.Combine(webRoot, "ports.json"), sb.ToString(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        public static bool IsListening(int port)
+        {
+            try
+            {
+                foreach (var ep in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+                    if (ep.Port == port) return true;
+            }
+            catch { }
+            return false;
         }
     }
 
@@ -206,12 +360,12 @@ namespace SerialHubUi
             r.Hub.OutputDataReceived += delegate(object o, DataReceivedEventArgs e)
             {
                 if (e.Data == null) return;
-                try { File.AppendAllText(logFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + e.Data + "\r\n"); } catch { }
+                LogRotator.Append(logFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + e.Data + "\r\n");
             };
             r.Hub.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e)
             {
                 if (e.Data == null) return;
-                try { File.AppendAllText(logFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] ERR " + e.Data + "\r\n"); } catch { }
+                LogRotator.Append(logFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] ERR " + e.Data + "\r\n");
             };
             r.Hub.Start();
             r.Hub.BeginOutputReadLine();
@@ -227,6 +381,8 @@ namespace SerialHubUi
                 w.Append("--serial \"").Append(p.Desc).Append("\" ");
                 w.Append("--webroot \"").Append(webRoot).Append("\" ");
                 w.Append("--log \"").Append(Path.Combine(logDir, "serialweb-" + p.Section + ".log")).Append('"');
+                if (!string.IsNullOrEmpty(HubConfig.Token))
+                    w.Append(" --token \"").Append(HubConfig.Token).Append('"');
                 var wpsi = new ProcessStartInfo(Paths.WebExe, w.ToString());
                 wpsi.UseShellExecute = false;
                 wpsi.CreateNoWindow = true;
@@ -239,12 +395,12 @@ namespace SerialHubUi
                 r.Web.OutputDataReceived += delegate(object o, DataReceivedEventArgs e)
                 {
                     if (e.Data == null) return;
-                    try { File.AppendAllText(wlog, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + e.Data + "\r\n"); } catch { }
+                    LogRotator.Append(wlog, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + e.Data + "\r\n");
                 };
                 r.Web.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e)
                 {
                     if (e.Data == null) return;
-                    try { File.AppendAllText(wlog, "[" + DateTime.Now.ToString("HH:mm:ss") + "] ERR " + e.Data + "\r\n"); } catch { }
+                    LogRotator.Append(wlog, "[" + DateTime.Now.ToString("HH:mm:ss") + "] ERR " + e.Data + "\r\n");
                 };
                 r.Web.Start();
                 r.Web.BeginOutputReadLine();
