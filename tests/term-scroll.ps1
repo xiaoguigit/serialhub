@@ -1,0 +1,133 @@
+#requires -Version 5.1
+# Verify terminal scrollback and auto-follow behavior through a real browser.
+param(
+    [int]$TcpPort = 22901,
+    [int]$WebPort = 18081,
+    [int]$DebugPort = 9666
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+$profile = Join-Path $Root "logs\ep-term-scroll-$DebugPort"
+$hub = $null
+$web = $null
+$browser = $null
+$writer = $null
+$ws = $null
+
+function Wait-Url([string]$Url, [int]$Seconds = 10) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    do {
+        try { return Invoke-WebRequest $Url -UseBasicParsing -TimeoutSec 1 }
+        catch { Start-Sleep -Milliseconds 200 }
+    } while ((Get-Date) -lt $end)
+    throw "timeout waiting for $Url"
+}
+
+function Invoke-Cdp([string]$Expression) {
+    $script:cdpId++
+    $id = $script:cdpId
+    $payload = @{ id = $id; method = 'Runtime.evaluate'; params = @{
+        expression = $Expression; returnByValue = $true; awaitPromise = $true
+    }} | ConvertTo-Json -Depth 6 -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    $ws.SendAsync((New-Object ArraySegment[byte] -ArgumentList @(,$bytes)),
+        [Net.WebSockets.WebSocketMessageType]::Text, $true,
+        [Threading.CancellationToken]::None).Wait()
+
+    do {
+        $buf = New-Object byte[] 1048576
+        $sb = New-Object Text.StringBuilder
+        do {
+            $r = $ws.ReceiveAsync((New-Object ArraySegment[byte] -ArgumentList @(,$buf)),
+                [Threading.CancellationToken]::None).Result
+            [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $r.Count))
+        } while (-not $r.EndOfMessage)
+        $resp = $sb.ToString() | ConvertFrom-Json
+    } while ($resp.id -ne $id)
+
+    if ($resp.result.exceptionDetails) { throw "CDP expression failed [$Expression]: $($resp.result.exceptionDetails.text)" }
+    if (-not $resp.result.result) { throw "CDP returned no result [$Expression]: $($sb.ToString())" }
+    return $resp.result.result.value
+}
+
+function Send-Lines([int]$Start, [int]$Count) {
+    $sb = New-Object Text.StringBuilder
+    for ($i = $Start; $i -lt ($Start + $Count); $i++) {
+        [void]$sb.AppendFormat("scrollback line {0:D4} abcdefghijklmnopqrstuvwxyz`r`n", $i)
+    }
+    $bytes = [Text.Encoding]::ASCII.GetBytes($sb.ToString())
+    $stream = $writer.GetStream()
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+}
+
+try {
+    foreach ($port in @($TcpPort, $WebPort, $DebugPort)) {
+        if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+            throw "port $port is already in use"
+        }
+    }
+
+    $hub = Start-Process (Join-Path $Root 'bin\hub4com.exe') -ArgumentList @(
+        '--route=All:All', '--use-driver=tcp', "*$TcpPort", "*$TcpPort"
+    ) -PassThru -WindowStyle Hidden
+    Start-Sleep -Milliseconds 500
+    $web = Start-Process (Join-Path $Root 'bin\serialweb.exe') -ArgumentList @(
+        '--listen', "127.0.0.1:$WebPort", '--upstream', "127.0.0.1:$TcpPort",
+        '--webroot', (Join-Path $Root 'web'), '--serial', 'TEST 115200 8N1'
+    ) -PassThru -WindowStyle Hidden
+    $null = Wait-Url "http://127.0.0.1:$WebPort/api/status"
+
+    Remove-Item $profile -Recurse -Force -ErrorAction SilentlyContinue
+    $browser = Start-Process $edge -ArgumentList @(
+        '--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1100,700',
+        "--remote-debugging-port=$DebugPort", "--user-data-dir=$profile", 'about:blank'
+    ) -PassThru -WindowStyle Hidden
+    $null = Wait-Url "http://127.0.0.1:$DebugPort/json/list"
+    $page = Invoke-RestMethod "http://127.0.0.1:$DebugPort/json/new" -Method Put -TimeoutSec 5
+    if (-not $page -or -not $page.webSocketDebuggerUrl) { throw 'could not create terminal page target' }
+    $ws = New-Object Net.WebSockets.ClientWebSocket
+    $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [Threading.CancellationToken]::None).Wait()
+    $script:cdpId = 0
+    $null = Invoke-Cdp "location.replace('http://127.0.0.1:$WebPort/?view=term');true"
+    Start-Sleep -Seconds 2
+    $pageInfo = Invoke-Cdp "JSON.stringify({href:location.href,title:document.title,ready:document.readyState,body:document.body?document.body.innerText.slice(0,120):''})"
+    Write-Host "  page: $pageInfo"
+    $viewReady = Invoke-Cdp "(function(){var v=document.getElementById('view');if(!v)return false;v.value='term';v.onchange();return !!document.getElementById('termPre');})()"
+    if (-not $viewReady) { throw "terminal view did not initialize: $pageInfo" }
+    Start-Sleep -Milliseconds 300
+
+    $writer = New-Object Net.Sockets.TcpClient
+    $writer.Connect('127.0.0.1', $TcpPort)
+    Send-Lines 0 300
+    Start-Sleep -Seconds 2
+
+    $metrics = Invoke-Cdp "(function(){var l=document.getElementById('log'),p=document.getElementById('termPre');return JSON.stringify({top:l.scrollTop,height:l.scrollHeight,client:l.clientHeight,lines:p.textContent.split('\n').length});})()"
+    $m = $metrics | ConvertFrom-Json
+    if ($m.height -le $m.client -or $m.lines -lt 100) { throw "no scrollback: $metrics" }
+    Write-Host "  [PASS] terminal has scrollback: $($m.lines) lines, $($m.height) > $($m.client) px"
+
+    $null = Invoke-Cdp "(function(){var l=document.getElementById('log');l.scrollTop=0;return l.scrollTop;})()"
+    Send-Lines 300 30
+    Start-Sleep -Seconds 1
+    $held = [int](Invoke-Cdp "document.getElementById('log').scrollTop")
+    if ($held -ne 0) { throw "new data stole scroll position: $held" }
+    Write-Host '  [PASS] new data does not pull an upward-scrolled view to the bottom'
+
+    $null = Invoke-Cdp "(function(){var l=document.getElementById('log');l.scrollTop=l.scrollHeight;return l.scrollTop;})()"
+    Send-Lines 330 30
+    Start-Sleep -Seconds 1
+    $gap = [int](Invoke-Cdp "(function(){var l=document.getElementById('log');return l.scrollHeight-l.scrollTop-l.clientHeight;})()")
+    if ($gap -gt 2) { throw "auto-follow did not resume: bottom gap $gap" }
+    Write-Host '  [PASS] auto-follow resumes after returning to the bottom'
+    Write-Host 'TERM SCROLL TEST: OK' -ForegroundColor Green
+}
+finally {
+    if ($ws) { $ws.Dispose() }
+    if ($writer) { $writer.Dispose() }
+    foreach ($p in @($browser, $web, $hub)) {
+        if ($p) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    }
+}

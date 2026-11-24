@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
     One-command regression suite for SerialHub.
 
@@ -77,6 +77,11 @@ Step 'cli smoke' {
     if ($LASTEXITCODE -ne 0) { throw 'serialctl status failed' }
     & $py (Join-Path $Root 'tools\serialctl.py') @common write 'AT' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'serialctl write failed' }
+}
+
+Step 'web terminal scrollback' {
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tests\term-scroll.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'terminal scrollback browser test failed' }
 }
 
 Step 'docs + mcp sync' {

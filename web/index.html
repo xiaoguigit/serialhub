@@ -92,9 +92,9 @@
   .empty{color:var(--dim);text-align:center;padding:26px 0;font-size:12px}
   pre.stream{margin:0;padding:0;font:12.5px/1.55 Consolas,"Cascadia Mono",monospace;
     white-space:pre-wrap;word-break:break-all;color:var(--fg)}
-  .term-wrap{position:relative;height:100%;padding:6px 8px;box-sizing:border-box;overflow:hidden}
+  .term-wrap{position:relative;min-height:100%;padding:6px 8px;box-sizing:border-box;overflow:visible}
   pre.term{margin:0;padding:0;font:12.5px/1.55 Consolas,"Cascadia Mono",monospace;
-    color:var(--fg);white-space:pre;overflow:hidden;letter-spacing:0}
+    color:var(--fg);white-space:pre;overflow:visible;letter-spacing:0}
   .term-cursor{position:absolute;width:1ch;height:1.1em;background:var(--accent);
     opacity:.45;border-radius:1px;pointer-events:none}
   .term-wrap:focus{outline:1px solid var(--accent);outline-offset:-1px}
@@ -374,9 +374,11 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   // ------------------------------------------------------------ terminal emulator (VT100 subset)
   function Term(cols, rows){
     this.cols = cols; this.rows = rows;
+    this.maxScrollback = 5000;
     this.reset();
   }
   Term.prototype.reset = function(){
+    this.scrollback = [];
     this.grid = [];
     for (var i=0;i<this.rows;i++){
       var row = new Array(this.cols);
@@ -388,7 +390,9 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     this.sx = 0; this.sy = 0;
   };
   Term.prototype.scrollUp = function(){
-    this.grid.shift();
+    var old = this.grid.shift();
+    this.scrollback.push(old);
+    if (this.scrollback.length > this.maxScrollback) this.scrollback.shift();
     var row = new Array(this.cols);
     for (var j=0;j<this.cols;j++) row[j] = ' ';
     this.grid.push(row);
@@ -503,8 +507,9 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     }
   };
   Term.prototype.text = function(){
-    var out = [];
-    for (var y=0;y<this.rows;y++) out.push(this.grid[y].join('').replace(/\s+$/,''));
+    var out = [], y;
+    for (y=0;y<this.scrollback.length;y++) out.push(this.scrollback[y].join('').replace(/\s+$/,''));
+    for (y=0;y<this.rows;y++) out.push(this.grid[y].join('').replace(/\s+$/,''));
     return out.join('\n');
   };
 
@@ -644,15 +649,17 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     if (!term) return;
     var pre = document.getElementById('termPre');
     if (!pre) return;
+    var follow = autoScroll && (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 80;
     pre.textContent = term.text();
     var cur = document.getElementById('termCursor');
     if (cur){
       var m = measureTerm();
       cur.style.left = (8 + term.x * m.cw) + 'px';
-      cur.style.top = (6 + term.y * m.lh) + 'px';
+      cur.style.top = (6 + (term.scrollback.length + term.y) * m.lh) + 'px';
       cur.style.width = m.cw + 'px';
       cur.style.height = m.lh + 'px';
     }
+    if (follow) logEl.scrollTop = logEl.scrollHeight;
   }
 
   function scheduleTerm(){
