@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     One-command regression suite for SerialHub.
 
@@ -77,6 +77,15 @@ Step 'cli smoke' {
     if ($LASTEXITCODE -ne 0) { throw 'serialctl status failed' }
     & $py (Join-Path $Root 'tools\serialctl.py') @common write 'AT' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'serialctl write failed' }
+}
+
+Step 'local terminal scrollback' {
+    $out = Join-Path $env:TEMP 'local_scroll_check.exe'
+    & $csc /nologo /target:exe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$out" `
+        (Join-Path $Root 'tests\local_scroll_check.cs') (Join-Path $Root 'ui\TermScreen.cs') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'local terminal scrollback compile failed' }
+    & $out
+    if ($LASTEXITCODE -ne 0) { throw 'local terminal scrollback test failed' }
 }
 
 Step 'web terminal scrollback' {

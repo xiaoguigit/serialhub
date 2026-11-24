@@ -41,6 +41,7 @@ namespace SerialHubUi
         private TabPage pageActions;
         private TabControl tabs;
         private TermView termView;
+        private Panel termScrollPanel;
         private TextBox txtLogBox, txtSend;
         private CheckBox chkEcho, chkShowTx, chkBs08;
         private ToolTip tips;
@@ -213,7 +214,7 @@ namespace SerialHubUi
             dataBar.Controls.Add(lblTap);
 
             var btnClear = MakeButton("清空", 456, 3, 56, 22);
-            btnClear.Click += delegate { if (screen != null) screen.Clear(); if (termView != null) termView.Invalidate(); logChunks.Clear(); logBytes = 0; Action("清空数据", "屏幕与导出缓冲"); };
+            btnClear.Click += delegate { if (screen != null) screen.Clear(); UpdateTermExtent(true); logChunks.Clear(); logBytes = 0; Action("清空数据", "屏幕与导出缓冲"); };
             dataBar.Controls.Add(btnClear);
 
             btnExportLog = MakeButton("导出日志…", 518, 3, 92, 22);
@@ -252,14 +253,21 @@ namespace SerialHubUi
             sendBar.Controls.Add(txtSend);
             sendBar.Controls.Add(sendRight);
 
+            termScrollPanel = new Panel();
+            termScrollPanel.Dock = DockStyle.Fill;
+            termScrollPanel.AutoScroll = true;
+            termScrollPanel.BackColor = Color.FromArgb(17, 22, 29);
+            termScrollPanel.Scroll += delegate { if (termView != null) termView.Invalidate(); };
+            termScrollPanel.Resize += delegate { EnsureScreen(); };
+
             termView = new TermView();
             termView.Font = new Font("Consolas", 9F);
-            termView.Dock = DockStyle.Fill;
+            termView.Location = Point.Empty;
             termView.Cursor = Cursors.IBeam;
-            termView.Resize += delegate { EnsureScreen(); };
             termView.Click += delegate { if (txtSend != null) txtSend.Focus(); };
+            termScrollPanel.Controls.Add(termView);
 
-            pageData.Controls.Add(termView);
+            pageData.Controls.Add(termScrollPanel);
             pageData.Controls.Add(dataBar);
             pageData.Controls.Add(sendBar);
 
@@ -981,7 +989,7 @@ namespace SerialHubUi
             Action("切换监视", port > 0 ? ("web " + port) : "无网页端口");
             StopTap();
             if (screen != null) screen.Clear();
-            if (termView != null) termView.Invalidate();
+            UpdateTermExtent(true);
             if (port > 0) StartTap();
             else SetTapLabel(p != null ? "该端口未启用 Web 网关" : "未连接", false);
         }
@@ -1068,7 +1076,7 @@ namespace SerialHubUi
                             if (reconnected || hadContent)
                             {
                                 if (screen != null) screen.Clear();
-                                if (termView != null) termView.Invalidate();
+                                UpdateTermExtent(true);
                                 AppendData(Encoding.UTF8.GetBytes("[SerialHub] 已重新连接，屏幕从当前状态重新开始\r\n"));
                             }
                         }));
@@ -1126,22 +1134,54 @@ namespace SerialHubUi
             return se != null && se.SocketErrorCode == SocketError.TimedOut;
         }
 
+        private int TermLineHeight()
+        {
+            if (termView == null) return 14;
+            int h = termView.Font.Height;
+            return h > 0 ? h : 14;
+        }
+
         private void EnsureScreen()
         {
             if (termView == null) return;
             int cw = (int)Math.Round(TextRenderer.MeasureText("MMMMMMMMMM", termView.Font).Width / 10.0);
-            int ch = termView.Font.Height;
+            int ch = TermLineHeight();
             if (cw <= 0) cw = 7;
-            if (ch <= 0) ch = 14;
-            int cols = Math.Max(20, (termView.ClientSize.Width - 10) / cw - 1);
-            int rows = Math.Max(5, (termView.ClientSize.Height - 8) / ch);
+            int availableWidth = termScrollPanel != null ? termScrollPanel.ClientSize.Width : termView.ClientSize.Width;
+            int cols = Math.Max(20, (availableWidth - 10) / cw - 1);
+            int availableHeight = termScrollPanel != null ? termScrollPanel.ClientSize.Height : termView.ClientSize.Height;
+            int rows = Math.Max(5, (availableHeight - 8) / ch);
             if (screen == null) screen = new TermScreen(cols, rows);
             else if (screen.Cols != cols || screen.Rows != rows) screen.Resize(cols, rows);
             termView.Screen = screen;
+            UpdateTermExtent(false);
+        }
+
+        private void UpdateTermExtent(bool followBottom)
+        {
+            if (termView == null || termScrollPanel == null || screen == null) return;
+            int lineH = TermLineHeight();
+            int contentHeight = Math.Max(termScrollPanel.ClientSize.Height, screen.TotalLines * lineH + 4);
+            termView.Size = new Size(Math.Max(1, termScrollPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth), contentHeight);
+            termScrollPanel.PerformLayout();
+            termView.Invalidate();
+            if (followBottom && termScrollPanel.VerticalScroll.Visible)
+            {
+                int bottom = Math.Max(termScrollPanel.VerticalScroll.Minimum,
+                    termScrollPanel.VerticalScroll.Maximum - termScrollPanel.VerticalScroll.LargeChange + 1);
+                termScrollPanel.VerticalScroll.Value = bottom;
+                termScrollPanel.PerformLayout();
+            }
         }
 
         private void AppendData(byte[] b)
         {
+            bool followBottom = true;
+            if (termScrollPanel != null && termScrollPanel.VerticalScroll.Visible)
+            {
+                int bottom = termScrollPanel.VerticalScroll.Maximum - termScrollPanel.VerticalScroll.LargeChange + 1;
+                followBottom = termScrollPanel.VerticalScroll.Value >= bottom - TermLineHeight() * 2;
+            }
             if (b != null && b.Length > 0)
             {
                 logChunks.Add(new LogChunk { At = DateTime.Now, Data = b });
@@ -1155,7 +1195,7 @@ namespace SerialHubUi
             EnsureScreen();
             if (screen == null) return;
             screen.Feed(b);
-            termView.Invalidate();
+            UpdateTermExtent(followBottom);
         }
 
         // ---------------------------------------------------------------- sending

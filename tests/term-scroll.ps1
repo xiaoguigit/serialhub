@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Verify terminal scrollback and auto-follow behavior through a real browser.
 param(
     [int]$TcpPort = 22901,
@@ -91,12 +91,13 @@ try {
     $ws = New-Object Net.WebSockets.ClientWebSocket
     $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [Threading.CancellationToken]::None).Wait()
     $script:cdpId = 0
-    $null = Invoke-Cdp "location.replace('http://127.0.0.1:$WebPort/?view=term');true"
+    $null = Invoke-Cdp "location.replace('http://127.0.0.1:$WebPort/');true"
     Start-Sleep -Seconds 2
     $pageInfo = Invoke-Cdp "JSON.stringify({href:location.href,title:document.title,ready:document.readyState,body:document.body?document.body.innerText.slice(0,120):''})"
     Write-Host "  page: $pageInfo"
-    $viewReady = Invoke-Cdp "(function(){var v=document.getElementById('view');if(!v)return false;v.value='term';v.onchange();return !!document.getElementById('termPre');})()"
-    if (-not $viewReady) { throw "terminal view did not initialize: $pageInfo" }
+    $viewReady = Invoke-Cdp "(function(){var v=document.getElementById('view');return !!v&&v.value==='term'&&!!document.getElementById('termPre');})()"
+    if (-not $viewReady) { throw "terminal view is not the default: $pageInfo" }
+    Write-Host '  [PASS] a fresh browser defaults to terminal view'
     Start-Sleep -Milliseconds 300
 
     $writer = New-Object Net.Sockets.TcpClient

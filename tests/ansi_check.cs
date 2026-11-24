@@ -41,6 +41,20 @@ internal static class AnsiCheck
                 Console.WriteLine("  got : " + Escape(got));
             }
         }
+        var history = new TermScreen(20, 5);
+        var lines = new StringBuilder();
+        for (int i = 0; i < 30; i++) lines.Append("line ").Append(i).Append("\r\n");
+        history.Feed(Encoding.UTF8.GetBytes(lines.ToString()));
+        if (history.ScrollbackLines >= 25 && history.DisplayLine(0).StartsWith("line 0"))
+        { pass++; Console.WriteLine("PASS  scrollback-history"); }
+        else
+        { fail++; Console.WriteLine("FAIL  scrollback-history"); }
+        history.Clear();
+        if (history.ScrollbackLines == 0 && history.TotalLines == history.Rows)
+        { pass++; Console.WriteLine("PASS  scrollback-clear"); }
+        else
+        { fail++; Console.WriteLine("FAIL  scrollback-clear"); }
+
         Console.WriteLine();
         Console.WriteLine("ansi vectors: {0} passed, {1} failed", pass, fail);
         return fail == 0 ? 0 : 1;

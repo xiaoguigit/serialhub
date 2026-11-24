@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace SerialHubUi
@@ -11,7 +12,17 @@ namespace SerialHubUi
     {
         public int Cols { get; private set; }
         public int Rows { get; private set; }
+        public int ScrollbackLines { get { return scrollback.Count; } }
+        public int TotalLines { get { return scrollback.Count + Rows; } }
 
+        public string DisplayLine(int y)
+        {
+            if (y < 0 || y >= TotalLines) return "";
+            return y < scrollback.Count ? new string(scrollback[y]).TrimEnd() : Line(y - scrollback.Count);
+        }
+
+        private const int MaxScrollback = 5000;
+        private readonly List<char[]> scrollback = new List<char[]>();
         private char[][] grid;
         private int cx, cy;
         private int state;              // 0 normal, 1 esc, 2 csi, 3 osc, 4 charset
@@ -37,12 +48,21 @@ namespace SerialHubUi
                     for (int x = 0; x < mx; x++) g[y][x] = grid[y][x];
             }
             grid = g; Cols = cols; Rows = rows;
+            for (int i = 0; i < scrollback.Count; i++)
+            {
+                char[] old = scrollback[i];
+                if (old.Length == cols) continue;
+                char[] resized = new char[cols];
+                for (int x = 0; x < cols; x++) resized[x] = x < old.Length ? old[x] : ' ';
+                scrollback[i] = resized;
+            }
             if (cy >= rows) cy = rows - 1;
             if (cx >= cols) cx = cols - 1;
         }
 
         public void Clear()
         {
+            scrollback.Clear();
             for (int y = 0; y < Rows; y++)
                 for (int x = 0; x < Cols; x++) grid[y][x] = ' ';
             cx = 0; cy = 0;
@@ -50,6 +70,10 @@ namespace SerialHubUi
 
         private void Scroll()
         {
+            char[] old = new char[Cols];
+            Array.Copy(grid[0], old, Cols);
+            scrollback.Add(old);
+            if (scrollback.Count > MaxScrollback) scrollback.RemoveAt(0);
             for (int y = 1; y < Rows; y++) grid[y - 1] = grid[y];
             char[] blank = new char[Cols];
             for (int x = 0; x < Cols; x++) blank[x] = ' ';
@@ -273,9 +297,11 @@ namespace SerialHubUi
             try
             {
                 float lineH = font.GetHeight(e.Graphics);
-                for (int y = 0; y < Screen.Rows; y++)
+                int first = Math.Max(0, (int)(e.ClipRectangle.Top / lineH));
+                int last = Math.Min(Screen.TotalLines, (int)(e.ClipRectangle.Bottom / lineH) + 1);
+                for (int y = first; y < last; y++)
                 {
-                    string line = Screen.Line(y);
+                    string line = Screen.DisplayLine(y);
                     if (line.Length > 0)
                         e.Graphics.DrawString(line, font, brush, 2f, 2f + y * lineH);
                 }

@@ -302,7 +302,7 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
 
   var qsView = null;
   try { qsView = new URLSearchParams(location.search).get('view'); } catch(e){}
-  var viewMode = qsView || localStorage.getItem('sh.view') || 'detail';
+  var viewMode = qsView || localStorage.getItem('sh.view') || 'term';
 
   function ensureStream(){
     var pre = document.getElementById('stream');
