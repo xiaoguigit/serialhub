@@ -32,7 +32,7 @@ HOST = os.environ.get("SERIALHUB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SERIALHUB_PORT", "2101"))
 WEB = int(os.environ.get("SERIALHUB_WEB", "8080"))
 TOKEN = os.environ.get("SERIALHUB_TOKEN", "")
-VERSION = "1.1.4"   # stamped from VERSION by release.ps1
+VERSION = "1.1.5"   # stamped from VERSION by release.ps1
 
 ANSI_RE = re.compile(
     rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"      # OSC

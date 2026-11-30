@@ -88,7 +88,7 @@ Step 'local terminal scrollback' {
     if ($LASTEXITCODE -ne 0) { throw 'local terminal scrollback test failed' }
 }
 
-Step 'web terminal scrollback' {
+Step 'web terminal scrollback + clipboard' {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tests\term-scroll.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'terminal scrollback browser test failed' }
 }

@@ -101,6 +101,8 @@
   .term-wrap:focus .term-cursor{opacity:.85}
   body.view-term #mode{opacity:.35;pointer-events:none}
   body.view-term #filter{opacity:.35;pointer-events:none}
+  .term-tools{display:none;gap:5px}
+  body.view-term .term-tools{display:flex}
   pre.stream .ts{color:var(--dim)}
   pre.stream .seg.hist{opacity:.55}
 
@@ -167,7 +169,11 @@ body.embed body, body.embed { background: #0d1117; }
         <option value="plain">纯文本</option>
         <option value="term">终端（全屏程序）</option>
       </select>
-      <span class="hint" id="termHint" style="display:none;color:var(--accent)">点击终端画面后可直接打字（Ctrl+C/D 等有效）</span>
+      <div class="term-tools" id="termTools">
+        <button id="termCopy" title="复制终端中选中的文字（Ctrl+Shift+C）">复制</button>
+        <button id="termPaste" title="读取剪贴板并发送到串口（Ctrl+Shift+V）">粘贴</button>
+      </div>
+      <span class="hint" id="termHint" style="display:none;color:var(--accent)">拖选可复制 · Ctrl+Shift+C/V · Ctrl+C/D 发送控制码</span>
       <div class="seg" id="mode">
         <button data-m="ascii">ASCII</button>
         <button data-m="hex">HEX</button>
@@ -576,12 +582,55 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     'F11': [27,91,50,51,126], 'F12': [27,91,50,52,126]
   };
 
+  function sendPastedText(txt){
+    if (!txt) return false;
+    sendRawBytes(utf8Bytes(txt.replace(/\r?\n/g, '\r')));
+    toast('已粘贴并发送 ' + txt.length + ' 个字符');
+    return true;
+  }
+
+  function copyTerminalSelection(){
+    var sel = window.getSelection ? String(window.getSelection()) : '';
+    if (!sel) { toast('请先拖选要复制的终端文字'); return Promise.resolve(false); }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      return navigator.clipboard.writeText(sel).then(function(){ toast('已复制 ' + sel.length + ' 个字符'); return true; })
+        .catch(function(){ return fallbackCopy(sel); });
+    }
+    return Promise.resolve(fallbackCopy(sel));
+  }
+
+  function fallbackCopy(text){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly','');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch(e){}
+    document.body.removeChild(ta);
+    toast(ok ? ('已复制 ' + text.length + ' 个字符') : '复制失败，请使用浏览器复制命令');
+    return ok;
+  }
+
+  function pasteTerminalClipboard(){
+    if (!navigator.clipboard || !navigator.clipboard.readText){
+      toast('浏览器不允许按钮读取剪贴板，请按 Ctrl+Shift+V 或右键粘贴');
+      return Promise.resolve(false);
+    }
+    return navigator.clipboard.readText().then(function(txt){ return sendPastedText(txt); })
+      .catch(function(){ toast('无法读取剪贴板，请按 Ctrl+Shift+V 或右键粘贴'); return false; });
+  }
+
   function termKey(e){
     if (e.isComposing) return;
     var k = e.key, bytes = null;
 
+    if (e.ctrlKey && e.shiftKey && !e.metaKey){
+      if (k.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); copyTerminalSelection(); return; }
+      if (k.toLowerCase() === 'v') { e.preventDefault(); e.stopPropagation(); pasteTerminalClipboard(); return; }
+    }
+
     if (e.ctrlKey && !e.metaKey){
-      if (e.shiftKey && k.length === 1) return;        // 留给浏览器复制/粘贴
+      if (e.shiftKey && k.length === 1) return;        // 其他 Ctrl+Shift 组合留给浏览器
       if (k.length === 1){
         var uc = k.toUpperCase();
         if (uc >= 'A' && uc <= 'Z') bytes = [uc.charCodeAt(0) - 64];
@@ -619,7 +668,7 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     wrap.addEventListener('paste', function(e){
       e.preventDefault();
       var txt = (e.clipboardData || window.clipboardData).getData('text');
-      if (txt) sendRawBytes(utf8Bytes(txt.replace(/\r?\n/g, '\r')));
+      sendPastedText(txt);
     });
     var pre = document.createElement('pre');
     pre.className = 'term'; pre.id = 'termPre';
@@ -786,6 +835,8 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     for (var i=0;i<ts.length;i++) ts[i].style.display = showTs?'':'none';
   };
   document.getElementById('auto').onchange = function(){ autoScroll = this.checked; };
+  document.getElementById('termCopy').onclick = function(){ copyTerminalSelection(); };
+  document.getElementById('termPaste').onclick = function(){ pasteTerminalClipboard(); };
   document.getElementById('echo').onchange = function(){
     localEcho = this.checked;
     if (localEcho) toast('本地回显已开：设备本身也回显时会出现重复字符');

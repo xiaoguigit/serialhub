@@ -289,7 +289,8 @@ http://172.16.12.107:8080/
 
 > 为什么需要终端模式：`top`、`htop`、`vi` 这类程序不是按行输出的，而是用"回车覆盖 + 光标定位 + 清行"
 > 不断重绘屏幕。当纯文本流直接追加就会变成碎片；终端模式按真实终端的方式解释这些序列，
-> 只渲染最终屏幕内容（不做 scrollback，历史往上看请切回「纯文本」）。
+> 只渲染最终屏幕内容。终端保留最多 5000 行回滚缓冲，向上滚动即可回看历史；
+> 回看期间新数据不会把视图拉回底部，滚回底部后自动恢复跟随。
 >
 > 终端模式只把**串口收到的数据（RX）**画到屏幕上，和真实串口终端一致（设备回显什么就显示什么）。
 > 如果板卡不回显，勾选工具栏的「本地回显」，输入就会立刻显示在画面上。
@@ -304,9 +305,12 @@ http://172.16.12.107:8080/
 | Backspace | `0x7F` | Tab | `0x09` |
 | Esc | `0x1B` | 方向键 | `ESC[A/B/C/D` |
 | Home/End/Ins/Del | 标准 CSI 序列 | F1–F12 | 标准功能键序列 |
-| Alt+字符 | `ESC`+字符 | 粘贴（Ctrl+V） | 整段文本（换行转 CR） |
+| Alt+字符 | `ESC`+字符 | 粘贴（Ctrl+Shift+V） | 整段文本（换行转 CR） |
 
-> 复制请用 Ctrl+Shift+C，或先点一下别处让终端失去焦点再 Ctrl+C。
+**复制粘贴**：鼠标拖选终端文字后，用工具栏「复制」或 **Ctrl+Shift+C** 复制；
+工具栏「粘贴」或 **Ctrl+Shift+V** 把剪贴板内容发送到串口（换行自动转 `CR`）。
+普通 **Ctrl+C** 仍然发送中断字符 `0x03`，不占用复制快捷键。
+
 
 ![终端模式](docs/term-mode.png)
 
@@ -585,7 +589,10 @@ SHA256 `98A5FFD853FEE50FF9CC54B7B8C31AC271705C873843A6BA9026C3D0A69BDAAF`；
 | 步骤 | 内容 |
 |---|---|
 | build | 编译面板与网关 |
-| ansi vectors | 13 条 VT100 用例（`tests\ansi-vectors.txt`），C# 终端逐条比对屏幕内容 |
+| ansi vectors | 15 条 VT100 用例（`tests\ansi-vectors.txt`）+ 终端回滚历史断言，C# 终端逐条比对屏幕内容 |
+| local terminal scrollback | WinForms 终端滚动条与历史缓冲（`tests\local_scroll_check.cs`） |
+| web terminal scrollback | 真实 Edge：默认终端视图、回滚、回看不抢位置、滚回复跟随 |
+| web terminal clipboard | 真实 Edge：复制按钮、粘贴按钮、Ctrl+Shift+C/V 直达串口 |
 | mcp smoke | MCP 握手、tools/list、status/expect/write |
 | cli smoke | `serialctl.py` 的 status 与 write |
 | package sanity | 安装包/绿色包存在，且包含 `tools\serialhub_mcp.py`、`web\hub.html` |

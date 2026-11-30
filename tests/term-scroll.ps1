@@ -52,6 +52,21 @@ function Invoke-Cdp([string]$Expression) {
     return $resp.result.result.value
 }
 
+function Read-Writer([int]$TimeoutMs = 3000) {
+    $stream = $writer.GetStream()
+    $end = (Get-Date).AddMilliseconds($TimeoutMs)
+    $bytes = New-Object Collections.Generic.List[byte]
+    do {
+        while ($stream.DataAvailable) {
+            $b = $stream.ReadByte()
+            if ($b -ge 0) { $bytes.Add([byte]$b) }
+        }
+        if ($bytes.Count -gt 0) { Start-Sleep -Milliseconds 100; if (-not $stream.DataAvailable) { break } }
+        Start-Sleep -Milliseconds 20
+    } while ((Get-Date) -lt $end)
+    return [Text.Encoding]::UTF8.GetString($bytes.ToArray())
+}
+
 function Send-Lines([int]$Start, [int]$Count) {
     $sb = New-Object Text.StringBuilder
     for ($i = $Start; $i -lt ($Start + $Count); $i++) {
@@ -123,7 +138,59 @@ try {
     $gap = [int](Invoke-Cdp "(function(){var l=document.getElementById('log');return l.scrollHeight-l.scrollTop-l.clientHeight;})()")
     if ($gap -gt 2) { throw "auto-follow did not resume: bottom gap $gap" }
     Write-Host '  [PASS] auto-follow resumes after returning to the bottom'
-    Write-Host 'TERM SCROLL TEST: OK' -ForegroundColor Green
+
+    $copy = Invoke-Cdp @"
+(function(){
+  window.__copied='';
+  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(t){window.__copied=t;return Promise.resolve();},readText:function(){return Promise.resolve('PASTE-LINE\nNEXT');}}}); } catch(e){}
+  var p=document.getElementById('termPre'),n=p.firstChild,r=document.createRange();
+  r.setStart(n,0);r.setEnd(n,Math.min(18,n.length));
+  var s=getSelection();s.removeAllRanges();s.addRange(r);
+  document.getElementById('termCopy').click();
+  return new Promise(function(ok){setTimeout(function(){ok(window.__copied);},100);});
+})()
+"@
+    if (-not $copy -or $copy.Length -lt 5) { throw "terminal copy failed: '$copy'" }
+    Write-Host "  [PASS] copy button copied selected terminal text: '$copy'"
+
+    $null = Read-Writer 200
+    $pasteClicked = Invoke-Cdp "document.getElementById('termPaste').click();true"
+    Start-Sleep -Milliseconds 500
+    $pasted = Read-Writer 3000
+    if ($pasted -ne "PASTE-LINE`rNEXT") { throw "terminal paste mismatch: '$($pasted.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
+    Write-Host '  [PASS] paste button sent clipboard text to TCP with newline converted to CR'
+
+    $null = Read-Writer 200
+    $null = Invoke-Cdp @"
+(function(){
+  var w=document.querySelector('.term-wrap');
+  w.focus();
+  w.dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+  return true;
+})()
+"@
+    Start-Sleep -Milliseconds 500
+    $viaKey = Read-Writer 3000
+    if ($viaKey -ne "PASTE-LINE`rNEXT") { throw "Ctrl+Shift+V mismatch: '$($viaKey.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
+    Write-Host '  [PASS] Ctrl+Shift+V pasted clipboard text into the serial stream'
+
+    $copied2 = Invoke-Cdp @"
+(function(){
+  window.__copied='';
+  var p=document.getElementById('termPre'),n=p.firstChild,r=document.createRange();
+  r.setStart(n,0);r.setEnd(n,5);
+  var s=getSelection();s.removeAllRanges();s.addRange(r);
+  document.querySelector('.term-wrap').dispatchEvent(new KeyboardEvent('keydown',{key:'c',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+  return new Promise(function(ok){setTimeout(function(){ok(window.__copied);},100);});
+})()
+"@
+    if ($copied2.Length -ne 5) { throw "Ctrl+Shift+C copy mismatch: '$copied2'" }
+    Write-Host "  [PASS] Ctrl+Shift+C copied selected text: '$copied2'"
+
+    $visible = Invoke-Cdp "(function(){var t=document.getElementById('termTools');return getComputedStyle(t).display;})()"
+    if ($visible -ne 'flex') { throw "terminal clipboard tools not visible: $visible" }
+    Write-Host '  [PASS] terminal clipboard buttons are visible in terminal view'
+    Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }
 finally {
     if ($ws) { $ws.Dispose() }
