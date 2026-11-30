@@ -103,6 +103,8 @@
   body.view-term #filter{opacity:.35;pointer-events:none}
   .term-tools{display:none;gap:5px}
   body.view-term .term-tools{display:flex}
+  .term-pastebox{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;
+    opacity:0;overflow:hidden;resize:none;background:transparent;color:transparent}
   pre.stream .ts{color:var(--dim)}
   pre.stream .seg.hist{opacity:.55}
 
@@ -173,7 +175,7 @@ body.embed body, body.embed { background: #0d1117; }
         <button id="termCopy" title="复制终端中选中的文字（Ctrl+Shift+C）">复制</button>
         <button id="termPaste" title="读取剪贴板并发送到串口（Ctrl+Shift+V）">粘贴</button>
       </div>
-      <span class="hint" id="termHint" style="display:none;color:var(--accent)">拖选可复制 · Ctrl+Shift+C/V · Ctrl+C/D 发送控制码</span>
+      <span class="hint" id="termHint" style="display:none;color:var(--accent)">拖选可复制（Ctrl+Shift+C）· 粘贴用 Ctrl+Shift+V 或按钮 · Ctrl+C/D 发送控制码</span>
       <div class="seg" id="mode">
         <button data-m="ascii">ASCII</button>
         <button data-m="hex">HEX</button>
@@ -620,13 +622,43 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
       .catch(function(){ toast('无法读取剪贴板，请按 Ctrl+Shift+V 或右键粘贴'); return false; });
   }
 
+  function termPasteBox(){
+    return document.getElementById('termPasteBox');
+  }
+
+  function focusPasteBox(){
+    var box = termPasteBox();
+    if (!box) return null;
+    try { box.focus({ preventScroll: true }); } catch(e) { box.focus(); }
+    return box;
+  }
+
+  function pasteTerminalClipboard(){
+    if (navigator.clipboard && navigator.clipboard.readText){
+      return navigator.clipboard.readText().then(function(txt){ return sendPastedText(txt); })
+        .catch(function(){ requestNativePaste(); return false; });
+    }
+    requestNativePaste();
+    return Promise.resolve(false);
+  }
+
+  function requestNativePaste(){
+    focusPasteBox();
+    toast('请按 Ctrl+V 完成粘贴（浏览器未授权读取剪贴板）');
+  }
+
   function termKey(e){
     if (e.isComposing) return;
     var k = e.key, bytes = null;
+    var inPasteBox = termPasteBox() === document.activeElement;
+
+    if (inPasteBox && e.ctrlKey && k.toLowerCase() === 'v'){
+      return;                                          // 交给浏览器原生粘贴
+    }
 
     if (e.ctrlKey && e.shiftKey && !e.metaKey){
       if (k.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); copyTerminalSelection(); return; }
-      if (k.toLowerCase() === 'v') { e.preventDefault(); e.stopPropagation(); pasteTerminalClipboard(); return; }
+      if (k.toLowerCase() === 'v') { focusPasteBox(); return; }   // 原生粘贴，不拦截
     }
 
     if (e.ctrlKey && !e.metaKey){
@@ -665,16 +697,26 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     wrap.className = 'term-wrap';
     wrap.tabIndex = 0;
     wrap.addEventListener('keydown', termKey);
-    wrap.addEventListener('paste', function(e){
+    var box = document.createElement('textarea');
+    box.id = 'termPasteBox';
+    box.className = 'term-pastebox';
+    box.tabIndex = -1;
+    box.setAttribute('autocomplete', 'off');
+    box.setAttribute('autocapitalize', 'off');
+    box.setAttribute('spellcheck', 'false');
+    box.setAttribute('aria-hidden', 'true');
+    box.addEventListener('paste', function(e){
       e.preventDefault();
       var txt = (e.clipboardData || window.clipboardData).getData('text');
+      box.value = '';
       sendPastedText(txt);
+      try { wrap.focus({ preventScroll: true }); } catch(err) { wrap.focus(); }
     });
     var pre = document.createElement('pre');
     pre.className = 'term'; pre.id = 'termPre';
     var cur = document.createElement('div');
     cur.className = 'term-cursor'; cur.id = 'termCursor';
-    wrap.appendChild(pre); wrap.appendChild(cur);
+    wrap.appendChild(box); wrap.appendChild(pre); wrap.appendChild(cur);
     logEl.appendChild(wrap);
   }
 
@@ -835,8 +877,12 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     for (var i=0;i<ts.length;i++) ts[i].style.display = showTs?'':'none';
   };
   document.getElementById('auto').onchange = function(){ autoScroll = this.checked; };
-  document.getElementById('termCopy').onclick = function(){ copyTerminalSelection(); };
-  document.getElementById('termPaste').onclick = function(){ pasteTerminalClipboard(); };
+  var termCopyBtn = document.getElementById('termCopy');
+  var termPasteBtn = document.getElementById('termPaste');
+  termCopyBtn.addEventListener('mousedown', function(e){ e.preventDefault(); });  // 保留文字选区
+  termPasteBtn.addEventListener('mousedown', function(e){ e.preventDefault(); });
+  termCopyBtn.onclick = function(){ copyTerminalSelection(); };
+  termPasteBtn.onclick = function(){ pasteTerminalClipboard(); };
   document.getElementById('echo').onchange = function(){
     localEcho = this.checked;
     if (localEcho) toast('本地回显已开：设备本身也回显时会出现重复字符');

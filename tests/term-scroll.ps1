@@ -153,6 +153,18 @@ try {
     if (-not $copy -or $copy.Length -lt 5) { throw "terminal copy failed: '$copy'" }
     Write-Host "  [PASS] copy button copied selected terminal text: '$copy'"
 
+    $kept = Invoke-Cdp @"
+(function(){
+  var b=document.getElementById('termCopy');
+  var ev=new MouseEvent('mousedown',{bubbles:true,cancelable:true});
+  b.dispatchEvent(ev);
+  return JSON.stringify({prevented:ev.defaultPrevented,sel:String(getSelection()).length>0});
+})()
+"@
+    $k = $kept | ConvertFrom-Json
+    if (-not $k.prevented -or -not $k.sel) { throw "copy button steals the terminal selection: $kept" }
+    Write-Host '  [PASS] copy button keeps the text selection alive on mousedown'
+
     $null = Read-Writer 200
     $pasteClicked = Invoke-Cdp "document.getElementById('termPaste').click();true"
     Start-Sleep -Milliseconds 500
@@ -160,23 +172,47 @@ try {
     if ($pasted -ne "PASTE-LINE`rNEXT") { throw "terminal paste mismatch: '$($pasted.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
     Write-Host '  [PASS] paste button sent clipboard text to TCP with newline converted to CR'
 
-    $null = Read-Writer 200
-    $null = Invoke-Cdp @"
+    $shiftV = Invoke-Cdp @"
 (function(){
   var w=document.querySelector('.term-wrap');
   w.focus();
-  w.dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+  var ev=new KeyboardEvent('keydown',{key:'v',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true});
+  w.dispatchEvent(ev);
+  return JSON.stringify({prevented:ev.defaultPrevented,focus:document.activeElement&&document.activeElement.id});
+})()
+"@
+    $sv = $shiftV | ConvertFrom-Json
+    if ($sv.prevented -or $sv.focus -ne 'termPasteBox') { throw "Ctrl+Shift+V did not hand over to native paste: $shiftV" }
+    Write-Host '  [PASS] Ctrl+Shift+V is left to native paste and focuses the paste box'
+
+    $null = Read-Writer 200
+    $null = Invoke-Cdp @"
+(function(){
+  var box=document.getElementById('termPasteBox');
+  var dt=new DataTransfer(); dt.setData('text/plain','PASTE2\nNEXT2');
+  box.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));
   return true;
 })()
 "@
     Start-Sleep -Milliseconds 500
-    $viaKey = Read-Writer 3000
-    if ($viaKey -ne "PASTE-LINE`rNEXT") { throw "Ctrl+Shift+V mismatch: '$($viaKey.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
-    Write-Host '  [PASS] Ctrl+Shift+V pasted clipboard text into the serial stream'
+    $nativePaste = Read-Writer 3000
+    if ($nativePaste -ne "PASTE2`rNEXT2") { throw "native paste mismatch: '$($nativePaste.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
+    Write-Host '  [PASS] native paste event sent clipboard text to TCP with CR conversion'
+
+    $denied = Invoke-Cdp @"
+(function(){
+  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(){return Promise.resolve();},readText:function(){return Promise.reject(new Error('denied'));}}}); } catch(e){}
+  document.getElementById('termPaste').click();
+  return new Promise(function(ok){setTimeout(function(){ok(document.activeElement&&document.activeElement.id);},200);});
+})()
+"@
+    if ($denied -ne 'termPasteBox') { throw "paste permission fallback did not focus paste box: '$denied'" }
+    Write-Host '  [PASS] denied clipboard permission falls back to native paste box'
 
     $copied2 = Invoke-Cdp @"
 (function(){
   window.__copied='';
+  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(t){window.__copied=t;return Promise.resolve();},readText:function(){return Promise.resolve('');}}}); } catch(e){}
   var p=document.getElementById('termPre'),n=p.firstChild,r=document.createRange();
   r.setStart(n,0);r.setEnd(n,5);
   var s=getSelection();s.removeAllRanges();s.addRange(r);
