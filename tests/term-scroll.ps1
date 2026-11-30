@@ -207,12 +207,39 @@ try {
 })()
 "@
     if ($denied -ne 'termPasteBox') { throw "paste permission fallback did not focus paste box: '$denied'" }
-    $activeAfterDenied = Invoke-Cdp "document.getElementById('termPasteBox').classList.contains('active')"
-    if (-not $activeAfterDenied) { throw 'paste mode overlay not active after permission denial' }
-    Write-Host '  [PASS] denied clipboard permission enters native paste mode'
+    $activeAfterDenied = Invoke-Cdp "(function(){var b=document.getElementById('termPasteBox'),h=document.getElementById('termPasteHint');return JSON.stringify({active:b.classList.contains('active'),hint:h&&h.classList.contains('show')});})()"
+    $ad = $activeAfterDenied | ConvertFrom-Json
+    if (-not $ad.active -or -not $ad.hint) { throw "paste mode overlay/banner missing: $activeAfterDenied" }
+    Write-Host '  [PASS] denied clipboard permission enters paste mode with visible banner'
+
+    $insecure = Invoke-Cdp @"
+(function(){
+  try { Object.defineProperty(window,'isSecureContext',{configurable:true,value:false}); } catch(e){}
+  document.getElementById('termPaste').click();
+  var b=document.getElementById('termPasteBox'),h=document.getElementById('termPasteHint');
+  var out=JSON.stringify({active:b.classList.contains('active'),hint:h&&h.classList.contains('show')});
+  try { Object.defineProperty(window,'isSecureContext',{configurable:true,value:true}); } catch(e){}
+  return out;
+})()
+"@
+    $ins = $insecure | ConvertFrom-Json
+    if (-not $ins.active -or -not $ins.hint) { throw "insecure-context paste mode missing: $insecure" }
+    Write-Host '  [PASS] HTTP LAN address explains why it cannot read the clipboard'
+
+    $cancelled = Invoke-Cdp @"
+(function(){
+  document.getElementById('termPasteCancel').click();
+  var b=document.getElementById('termPasteBox'),h=document.getElementById('termPasteHint');
+  return JSON.stringify({active:b.classList.contains('active'),hint:h&&h.classList.contains('show')});
+})()
+"@
+    $cc = $cancelled | ConvertFrom-Json
+    if ($cc.active -or $cc.hint) { throw "paste mode did not close: $cancelled" }
+    Write-Host '  [PASS] paste-mode banner cancel button works'
 
     $escaped = Invoke-Cdp @"
 (function(){
+  document.getElementById('termPaste').click();
   var b=document.getElementById('termPasteBox');
   b.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
   return b.classList.contains('active');
@@ -221,6 +248,22 @@ try {
     if ($escaped) { throw 'Esc did not leave paste mode' }
     Write-Host '  [PASS] Esc leaves paste mode'
 
+    $race = Invoke-Cdp @"
+(function(){
+  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(){return Promise.resolve();},
+    readText:function(){return new Promise(function(_,rej){setTimeout(function(){rej(new Error('denied'));},300);});}}}); } catch(e){}
+  document.getElementById('termPaste').click();
+  document.querySelector('.term-wrap').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  return new Promise(function(ok){setTimeout(function(){
+    ok(JSON.stringify({active:document.getElementById('termPasteBox').classList.contains('active'),
+      hint:document.getElementById('termPasteHint').classList.contains('show')}));
+  },700);});
+})()
+"@
+    $rc = $race | ConvertFrom-Json
+    if ($rc.active -or $rc.hint) { throw "Esc did not cancel a pending clipboard read: $race" }
+    Write-Host '  [PASS] Esc cancels a slow clipboard read before paste mode opens'
+
     $menu = Invoke-Cdp @"
 (function(){
   var w=document.querySelector('.term-wrap');
@@ -228,7 +271,9 @@ try {
   w.dispatchEvent(ev);
   var m=document.getElementById('termMenu');
   return JSON.stringify({prevented:ev.defaultPrevented,shown:!!m&&getComputedStyle(m).display!=='none',
-    items:m?m.querySelectorAll('button').length:0});
+    items:m?m.querySelectorAll('button').length:0,wraps:document.querySelectorAll('.term-wrap').length,
+    active:document.getElementById('termPasteBox')?document.getElementById('termPasteBox').classList.contains('active'):null,
+    view:document.getElementById('view')?document.getElementById('view').value:null});
 })()
 "@
     $mn = $menu | ConvertFrom-Json

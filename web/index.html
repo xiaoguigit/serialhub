@@ -113,6 +113,13 @@
   .term-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;
     padding:5px 10px;font-size:12px;color:var(--fg);border-radius:4px}
   .term-menu button:hover{background:var(--panel2)}
+  .term-pastehint{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:8;
+    display:none;align-items:center;gap:8px;padding:7px 12px;border-radius:8px;
+    background:var(--panel);border:1px solid var(--accent);font-size:12px;color:var(--fg);
+    box-shadow:0 8px 24px rgba(0,0,0,.45);white-space:nowrap;pointer-events:none}
+  .term-pastehint.show{display:flex}
+  .term-pastehint b{color:var(--accent)}
+  .term-pastehint button{pointer-events:auto;padding:2px 8px;font-size:11px}
   .term-menu .sep{height:1px;background:var(--line);margin:4px 2px}
   pre.stream .ts{color:var(--dim)}
   pre.stream .seg.hist{opacity:.55}
@@ -635,26 +642,56 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     return document.getElementById('termPasteBox');
   }
 
+  var pasteEpoch = 0, pastePending = false;
+
+  function cancelPendingPaste(){
+    if (!pastePending) return false;
+    pastePending = false;
+    pasteEpoch++;
+    return true;
+  }
+
   function pasteTerminalClipboard(){
-    if (navigator.clipboard && navigator.clipboard.readText){
-      return navigator.clipboard.readText().then(function(txt){ return sendPastedText(txt); })
-        .catch(function(){ enterPasteMode(); return false; });
+    var epoch = ++pasteEpoch;
+    if (window.isSecureContext === false){
+      pastePending = false;
+      enterPasteMode('当前是 HTTP 局域网地址，浏览器禁止网页直接读剪贴板：请在这里右键选择「粘贴」');
+      return Promise.resolve(false);
     }
+    if (navigator.clipboard && navigator.clipboard.readText){
+      pastePending = true;
+      return navigator.clipboard.readText().then(function(txt){
+        if (epoch !== pasteEpoch) return false;          // 已被取消或重试
+        pastePending = false;
+        return sendPastedText(txt);
+      }).catch(function(){
+        if (epoch !== pasteEpoch) return false;          // Esc 取消后忽略迟到的失败
+        pastePending = false;
+        enterPasteMode();
+        return false;
+      });
+    }
+    pastePending = false;
     enterPasteMode();
     return Promise.resolve(false);
   }
 
-  function enterPasteMode(){
+  function enterPasteMode(status){
     var box = termPasteBox();
     if (!box) return;
     box.classList.add('active');
+    var hint = document.getElementById('termPasteHint');
+    if (hint) hint.classList.add('show');
     try { box.focus({ preventScroll: true }); } catch(e) { box.focus(); }
-    toast('粘贴模式：右键选择「粘贴」或按 Ctrl+V；按 Esc 取消');
+    toast(status || '粘贴模式：在终端里右键选择「粘贴」，或按 Ctrl+V');
   }
 
   function exitPasteMode(){
+    pasteEpoch++;
     var box = termPasteBox();
     if (box) { box.classList.remove('active'); box.value = ''; }
+    var hint = document.getElementById('termPasteHint');
+    if (hint) hint.classList.remove('show');
     var wrap = document.querySelector('.term-wrap');
     if (wrap) { try { wrap.focus({ preventScroll: true }); } catch(e) { wrap.focus(); } }
   }
@@ -713,6 +750,10 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     if (inPasteBox && k === 'Escape'){
       e.preventDefault(); e.stopPropagation();
       exitPasteMode();
+      return;
+    }
+    if (k === 'Escape' && cancelPendingPaste()){
+      e.preventDefault(); e.stopPropagation();        // 取消进行中的粘贴读取，不打扰串口
       return;
     }
     if (inPasteBox && e.ctrlKey && k.toLowerCase() === 'v'){
@@ -784,7 +825,15 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     pre.className = 'term'; pre.id = 'termPre';
     var cur = document.createElement('div');
     cur.className = 'term-cursor'; cur.id = 'termCursor';
-    wrap.appendChild(box); wrap.appendChild(pre); wrap.appendChild(cur);
+    var hint = document.createElement('div');
+    hint.className = 'term-pastehint';
+    hint.id = 'termPasteHint';
+    hint.innerHTML = '<span>粘贴模式：在终端里 <b>右键 → 粘贴</b>，或按 <b>Ctrl+V</b></span>' +
+      '<button id="termPasteCancel">取消</button>';
+    hint.querySelector('button').addEventListener('click', function(e){
+      e.preventDefault(); e.stopPropagation(); exitPasteMode();
+    });
+    wrap.appendChild(box); wrap.appendChild(pre); wrap.appendChild(cur); wrap.appendChild(hint);
     logEl.appendChild(wrap);
   }
 
