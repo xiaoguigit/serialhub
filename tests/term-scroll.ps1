@@ -172,134 +172,74 @@ try {
     if ($pasted -ne "PASTE-LINE`rNEXT") { throw "terminal paste mismatch: '$($pasted.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
     Write-Host '  [PASS] paste button sent clipboard text to TCP with newline converted to CR'
 
+    $edit = Invoke-Cdp "(function(){var p=document.getElementById('termPre');return JSON.stringify({editable:p.isContentEditable,menu:!!document.getElementById('termMenu')});})()"
+    $ed = $edit | ConvertFrom-Json
+    if (-not $ed.editable) { throw "terminal text is not editable: $edit" }
+    if ($ed.menu) { throw 'custom context menu still installed' }
+    Write-Host '  [PASS] terminal is editable so the native Paste menu appears on the first right click'
+
+    $ctx = Invoke-Cdp @"
+(function(){
+  var p=document.getElementById('termPre');
+  var ev=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:140});
+  p.dispatchEvent(ev);
+  return ev.defaultPrevented;
+})()
+"@
+    if ($ctx) { throw 'contextmenu is still hijacked by the page' }
+    Write-Host '  [PASS] right click is not hijacked by the page'
+
     $shiftV = Invoke-Cdp @"
 (function(){
-  var w=document.querySelector('.term-wrap');
-  w.focus();
+  var p=document.getElementById('termPre');
+  p.focus();
   var ev=new KeyboardEvent('keydown',{key:'v',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true});
-  w.dispatchEvent(ev);
-  return JSON.stringify({prevented:ev.defaultPrevented,focus:document.activeElement&&document.activeElement.id,active:document.getElementById('termPasteBox').classList.contains('active')});
+  p.dispatchEvent(ev);
+  return JSON.stringify({prevented:ev.defaultPrevented,focus:document.activeElement&&document.activeElement.id});
 })()
 "@
     $sv = $shiftV | ConvertFrom-Json
-    if ($sv.prevented -or $sv.focus -ne 'termPasteBox' -or -not $sv.active) { throw "Ctrl+Shift+V did not hand over to native paste: $shiftV" }
-    Write-Host '  [PASS] Ctrl+Shift+V is left to native paste and enters paste mode'
+    if ($sv.prevented -or $sv.focus -ne 'termPre') { throw "Ctrl+Shift+V did not hand over to native paste: $shiftV" }
+    Write-Host '  [PASS] Ctrl+Shift+V is left to native paste on the terminal itself'
 
     $null = Read-Writer 200
     $null = Invoke-Cdp @"
 (function(){
-  var box=document.getElementById('termPasteBox');
+  var p=document.getElementById('termPre');
   var dt=new DataTransfer(); dt.setData('text/plain','PASTE2\nNEXT2');
-  box.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));
+  p.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));
   return true;
 })()
 "@
     Start-Sleep -Milliseconds 500
     $nativePaste = Read-Writer 3000
     if ($nativePaste -ne "PASTE2`rNEXT2") { throw "native paste mismatch: '$($nativePaste.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
-    Write-Host '  [PASS] native paste event sent clipboard text to TCP with CR conversion'
+    Write-Host '  [PASS] native paste on the terminal sends text to TCP with CR conversion'
 
     $denied = Invoke-Cdp @"
 (function(){
   try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(){return Promise.resolve();},readText:function(){return Promise.reject(new Error('denied'));}}}); } catch(e){}
   document.getElementById('termPaste').click();
-  return new Promise(function(ok){setTimeout(function(){ok(document.activeElement&&document.activeElement.id);},200);});
+  return new Promise(function(ok){setTimeout(function(){ok(document.activeElement&&document.activeElement.id);},300);});
 })()
 "@
-    if ($denied -ne 'termPasteBox') { throw "paste permission fallback did not focus paste box: '$denied'" }
-    $activeAfterDenied = Invoke-Cdp "(function(){var b=document.getElementById('termPasteBox'),h=document.getElementById('termPasteHint');return JSON.stringify({active:b.classList.contains('active'),hint:h&&h.classList.contains('show')});})()"
-    $ad = $activeAfterDenied | ConvertFrom-Json
-    if (-not $ad.active -or -not $ad.hint) { throw "paste mode overlay/banner missing: $activeAfterDenied" }
-    Write-Host '  [PASS] denied clipboard permission enters paste mode with visible banner'
+    if ($denied -ne 'termPre') { throw "denied clipboard did not focus the terminal for right-click paste: '$denied'" }
+    Write-Host '  [PASS] denied clipboard permission focuses the terminal and points at right-click paste'
 
-    $insecure = Invoke-Cdp @"
+    $typing = Invoke-Cdp @"
 (function(){
-  try { Object.defineProperty(window,'isSecureContext',{configurable:true,value:false}); } catch(e){}
-  document.getElementById('termPaste').click();
-  var b=document.getElementById('termPasteBox'),h=document.getElementById('termPasteHint');
-  var out=JSON.stringify({active:b.classList.contains('active'),hint:h&&h.classList.contains('show')});
-  try { Object.defineProperty(window,'isSecureContext',{configurable:true,value:true}); } catch(e){}
-  return out;
+  var p=document.getElementById('termPre');
+  var before=p.textContent;
+  var ev=new KeyboardEvent('keydown',{key:'a',bubbles:true,cancelable:true});
+  p.dispatchEvent(ev);
+  var bi=new InputEvent('beforeinput',{inputType:'insertText',data:'a',bubbles:true,cancelable:true});
+  p.dispatchEvent(bi);
+  return JSON.stringify({keyPrevented:ev.defaultPrevented,inputPrevented:bi.defaultPrevented,unchanged:p.textContent===before});
 })()
 "@
-    $ins = $insecure | ConvertFrom-Json
-    if (-not $ins.active -or -not $ins.hint) { throw "insecure-context paste mode missing: $insecure" }
-    Write-Host '  [PASS] HTTP LAN address explains why it cannot read the clipboard'
-
-    $cancelled = Invoke-Cdp @"
-(function(){
-  document.getElementById('termPasteCancel').click();
-  var b=document.getElementById('termPasteBox'),h=document.getElementById('termPasteHint');
-  return JSON.stringify({active:b.classList.contains('active'),hint:h&&h.classList.contains('show')});
-})()
-"@
-    $cc = $cancelled | ConvertFrom-Json
-    if ($cc.active -or $cc.hint) { throw "paste mode did not close: $cancelled" }
-    Write-Host '  [PASS] paste-mode banner cancel button works'
-
-    $escaped = Invoke-Cdp @"
-(function(){
-  document.getElementById('termPaste').click();
-  var b=document.getElementById('termPasteBox');
-  b.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-  return b.classList.contains('active');
-})()
-"@
-    if ($escaped) { throw 'Esc did not leave paste mode' }
-    Write-Host '  [PASS] Esc leaves paste mode'
-
-    $race = Invoke-Cdp @"
-(function(){
-  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(){return Promise.resolve();},
-    readText:function(){return new Promise(function(_,rej){setTimeout(function(){rej(new Error('denied'));},300);});}}}); } catch(e){}
-  document.getElementById('termPaste').click();
-  document.querySelector('.term-wrap').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-  return new Promise(function(ok){setTimeout(function(){
-    ok(JSON.stringify({active:document.getElementById('termPasteBox').classList.contains('active'),
-      hint:document.getElementById('termPasteHint').classList.contains('show')}));
-  },700);});
-})()
-"@
-    $rc = $race | ConvertFrom-Json
-    if ($rc.active -or $rc.hint) { throw "Esc did not cancel a pending clipboard read: $race" }
-    Write-Host '  [PASS] Esc cancels a slow clipboard read before paste mode opens'
-
-    $menu = Invoke-Cdp @"
-(function(){
-  var w=document.querySelector('.term-wrap');
-  var ev=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:140});
-  w.dispatchEvent(ev);
-  var m=document.getElementById('termMenu');
-  return JSON.stringify({prevented:ev.defaultPrevented,shown:!!m&&getComputedStyle(m).display!=='none',
-    items:m?m.querySelectorAll('button').length:0,wraps:document.querySelectorAll('.term-wrap').length,
-    active:document.getElementById('termPasteBox')?document.getElementById('termPasteBox').classList.contains('active'):null,
-    view:document.getElementById('view')?document.getElementById('view').value:null});
-})()
-"@
-    $mn = $menu | ConvertFrom-Json
-    if (-not $mn.prevented -or -not $mn.shown -or $mn.items -lt 4) { throw "terminal context menu missing: $menu" }
-    Write-Host "  [PASS] right click shows terminal menu with $($mn.items) actions"
-
-    $menuCopy = Invoke-Cdp @"
-(function(){
-  window.__copied='';
-  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(t){window.__copied=t;return Promise.resolve();},readText:function(){return Promise.resolve('MENU\nPASTE');}}}); } catch(e){}
-  var p=document.getElementById('termPre'),n=p.firstChild,r=document.createRange();
-  r.setStart(n,0);r.setEnd(n,4);
-  var s=getSelection();s.removeAllRanges();s.addRange(r);
-  document.querySelector('#termMenu [data-a=copy]').click();
-  return new Promise(function(ok){setTimeout(function(){ok(window.__copied);},100);});
-})()
-"@
-    if ($menuCopy.Length -ne 4) { throw "menu copy failed: '$menuCopy'" }
-    Write-Host "  [PASS] right-click menu copy works: '$menuCopy'"
-
-    $null = Read-Writer 200
-    $null = Invoke-Cdp "document.querySelector('#termMenu [data-a=paste]').click();true"
-    Start-Sleep -Milliseconds 500
-    $menuPaste = Read-Writer 3000
-    if ($menuPaste -ne "MENU`rPASTE") { throw "menu paste mismatch: '$($menuPaste.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
-    Write-Host '  [PASS] right-click menu paste sends clipboard text to TCP'
+    $ty = $typing | ConvertFrom-Json
+    if (-not $ty.keyPrevented -or -not $ty.inputPrevented) { throw "typing was not intercepted: $typing" }
+    Write-Host '  [PASS] typing still goes to the serial port and never edits the screen buffer'
 
     $copied2 = Invoke-Cdp @"
 (function(){
