@@ -178,12 +178,12 @@ try {
   w.focus();
   var ev=new KeyboardEvent('keydown',{key:'v',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true});
   w.dispatchEvent(ev);
-  return JSON.stringify({prevented:ev.defaultPrevented,focus:document.activeElement&&document.activeElement.id});
+  return JSON.stringify({prevented:ev.defaultPrevented,focus:document.activeElement&&document.activeElement.id,active:document.getElementById('termPasteBox').classList.contains('active')});
 })()
 "@
     $sv = $shiftV | ConvertFrom-Json
-    if ($sv.prevented -or $sv.focus -ne 'termPasteBox') { throw "Ctrl+Shift+V did not hand over to native paste: $shiftV" }
-    Write-Host '  [PASS] Ctrl+Shift+V is left to native paste and focuses the paste box'
+    if ($sv.prevented -or $sv.focus -ne 'termPasteBox' -or -not $sv.active) { throw "Ctrl+Shift+V did not hand over to native paste: $shiftV" }
+    Write-Host '  [PASS] Ctrl+Shift+V is left to native paste and enters paste mode'
 
     $null = Read-Writer 200
     $null = Invoke-Cdp @"
@@ -207,7 +207,54 @@ try {
 })()
 "@
     if ($denied -ne 'termPasteBox') { throw "paste permission fallback did not focus paste box: '$denied'" }
-    Write-Host '  [PASS] denied clipboard permission falls back to native paste box'
+    $activeAfterDenied = Invoke-Cdp "document.getElementById('termPasteBox').classList.contains('active')"
+    if (-not $activeAfterDenied) { throw 'paste mode overlay not active after permission denial' }
+    Write-Host '  [PASS] denied clipboard permission enters native paste mode'
+
+    $escaped = Invoke-Cdp @"
+(function(){
+  var b=document.getElementById('termPasteBox');
+  b.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  return b.classList.contains('active');
+})()
+"@
+    if ($escaped) { throw 'Esc did not leave paste mode' }
+    Write-Host '  [PASS] Esc leaves paste mode'
+
+    $menu = Invoke-Cdp @"
+(function(){
+  var w=document.querySelector('.term-wrap');
+  var ev=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:140});
+  w.dispatchEvent(ev);
+  var m=document.getElementById('termMenu');
+  return JSON.stringify({prevented:ev.defaultPrevented,shown:!!m&&getComputedStyle(m).display!=='none',
+    items:m?m.querySelectorAll('button').length:0});
+})()
+"@
+    $mn = $menu | ConvertFrom-Json
+    if (-not $mn.prevented -or -not $mn.shown -or $mn.items -lt 4) { throw "terminal context menu missing: $menu" }
+    Write-Host "  [PASS] right click shows terminal menu with $($mn.items) actions"
+
+    $menuCopy = Invoke-Cdp @"
+(function(){
+  window.__copied='';
+  try { Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:function(t){window.__copied=t;return Promise.resolve();},readText:function(){return Promise.resolve('MENU\nPASTE');}}}); } catch(e){}
+  var p=document.getElementById('termPre'),n=p.firstChild,r=document.createRange();
+  r.setStart(n,0);r.setEnd(n,4);
+  var s=getSelection();s.removeAllRanges();s.addRange(r);
+  document.querySelector('#termMenu [data-a=copy]').click();
+  return new Promise(function(ok){setTimeout(function(){ok(window.__copied);},100);});
+})()
+"@
+    if ($menuCopy.Length -ne 4) { throw "menu copy failed: '$menuCopy'" }
+    Write-Host "  [PASS] right-click menu copy works: '$menuCopy'"
+
+    $null = Read-Writer 200
+    $null = Invoke-Cdp "document.querySelector('#termMenu [data-a=paste]').click();true"
+    Start-Sleep -Milliseconds 500
+    $menuPaste = Read-Writer 3000
+    if ($menuPaste -ne "MENU`rPASTE") { throw "menu paste mismatch: '$($menuPaste.Replace("`r",'<CR>').Replace("`n",'<LF>'))'" }
+    Write-Host '  [PASS] right-click menu paste sends clipboard text to TCP'
 
     $copied2 = Invoke-Cdp @"
 (function(){

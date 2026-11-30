@@ -105,6 +105,15 @@
   body.view-term .term-tools{display:flex}
   .term-pastebox{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;
     opacity:0;overflow:hidden;resize:none;background:transparent;color:transparent}
+  .term-pastebox.active{width:100%;height:100%;opacity:.01;cursor:text;z-index:5;
+    box-shadow:inset 0 0 0 1px var(--accent)}
+  .term-menu{position:fixed;z-index:60;display:none;min-width:132px;padding:4px;
+    background:var(--panel);border:1px solid var(--line);border-radius:6px;
+    box-shadow:0 8px 24px rgba(0,0,0,.45)}
+  .term-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;
+    padding:5px 10px;font-size:12px;color:var(--fg);border-radius:4px}
+  .term-menu button:hover{background:var(--panel2)}
+  .term-menu .sep{height:1px;background:var(--line);margin:4px 2px}
   pre.stream .ts{color:var(--dim)}
   pre.stream .seg.hist{opacity:.55}
 
@@ -626,39 +635,93 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     return document.getElementById('termPasteBox');
   }
 
-  function focusPasteBox(){
-    var box = termPasteBox();
-    if (!box) return null;
-    try { box.focus({ preventScroll: true }); } catch(e) { box.focus(); }
-    return box;
-  }
-
   function pasteTerminalClipboard(){
     if (navigator.clipboard && navigator.clipboard.readText){
       return navigator.clipboard.readText().then(function(txt){ return sendPastedText(txt); })
-        .catch(function(){ requestNativePaste(); return false; });
+        .catch(function(){ enterPasteMode(); return false; });
     }
-    requestNativePaste();
+    enterPasteMode();
     return Promise.resolve(false);
   }
 
-  function requestNativePaste(){
-    focusPasteBox();
-    toast('请按 Ctrl+V 完成粘贴（浏览器未授权读取剪贴板）');
+  function enterPasteMode(){
+    var box = termPasteBox();
+    if (!box) return;
+    box.classList.add('active');
+    try { box.focus({ preventScroll: true }); } catch(e) { box.focus(); }
+    toast('粘贴模式：右键选择「粘贴」或按 Ctrl+V；按 Esc 取消');
+  }
+
+  function exitPasteMode(){
+    var box = termPasteBox();
+    if (box) { box.classList.remove('active'); box.value = ''; }
+    var wrap = document.querySelector('.term-wrap');
+    if (wrap) { try { wrap.focus({ preventScroll: true }); } catch(e) { wrap.focus(); } }
+  }
+
+  var termMenu = null;
+  function hideTermMenu(){ if (termMenu) termMenu.style.display = 'none'; }
+
+  function showTermMenu(x, y){
+    if (!termMenu){
+      termMenu = document.createElement('div');
+      termMenu.className = 'term-menu';
+      termMenu.id = 'termMenu';
+      termMenu.innerHTML = '<button data-a="copy">复制</button>' +
+        '<button data-a="paste">粘贴</button>' +
+        '<button data-a="all">全选</button>' +
+        '<div class="sep"></div>' +
+        '<button data-a="clear">清屏</button>';
+      document.body.appendChild(termMenu);
+      termMenu.addEventListener('mousedown', function(e){ e.preventDefault(); });
+      termMenu.addEventListener('click', function(e){
+        var act = e.target.getAttribute && e.target.getAttribute('data-a');
+        if (!act) return;
+        hideTermMenu();
+        if (act === 'copy') copyTerminalSelection();
+        else if (act === 'paste') pasteTerminalClipboard();
+        else if (act === 'all') selectTerminalText();
+        else if (act === 'clear') document.getElementById('clear').click();
+      });
+      document.addEventListener('mousedown', function(e){
+        if (termMenu && termMenu.style.display !== 'none' && !termMenu.contains(e.target)) hideTermMenu();
+      });
+      document.addEventListener('keydown', function(e){ if (e.key === 'Escape') hideTermMenu(); }, true);
+      window.addEventListener('resize', hideTermMenu);
+    }
+    termMenu.style.display = 'block';
+    termMenu.style.left = Math.min(x, Math.max(0, window.innerWidth - 150)) + 'px';
+    termMenu.style.top = Math.min(y, Math.max(0, window.innerHeight - 150)) + 'px';
+  }
+
+  function selectTerminalText(){
+    var pre = document.getElementById('termPre');
+    if (!pre || !window.getSelection) return;
+    var range = document.createRange();
+    range.selectNodeContents(pre);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
   }
 
   function termKey(e){
     if (e.isComposing) return;
     var k = e.key, bytes = null;
-    var inPasteBox = termPasteBox() === document.activeElement;
+    var box = termPasteBox();
+    var inPasteBox = box === document.activeElement;
 
+    if (inPasteBox && k === 'Escape'){
+      e.preventDefault(); e.stopPropagation();
+      exitPasteMode();
+      return;
+    }
     if (inPasteBox && e.ctrlKey && k.toLowerCase() === 'v'){
       return;                                          // 交给浏览器原生粘贴
     }
 
     if (e.ctrlKey && e.shiftKey && !e.metaKey){
       if (k.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); copyTerminalSelection(); return; }
-      if (k.toLowerCase() === 'v') { focusPasteBox(); return; }   // 原生粘贴，不拦截
+      if (k.toLowerCase() === 'v') { enterPasteMode(); return; }   // 原生粘贴，不拦截
     }
 
     if (e.ctrlKey && !e.metaKey){
@@ -697,6 +760,11 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     wrap.className = 'term-wrap';
     wrap.tabIndex = 0;
     wrap.addEventListener('keydown', termKey);
+    wrap.addEventListener('contextmenu', function(e){
+      if (termPasteBox() && termPasteBox().classList.contains('active')) return;  // 用原生可编辑菜单
+      e.preventDefault();
+      showTermMenu(e.clientX, e.clientY);
+    });
     var box = document.createElement('textarea');
     box.id = 'termPasteBox';
     box.className = 'term-pastebox';
@@ -710,7 +778,7 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
       var txt = (e.clipboardData || window.clipboardData).getData('text');
       box.value = '';
       sendPastedText(txt);
-      try { wrap.focus({ preventScroll: true }); } catch(err) { wrap.focus(); }
+      exitPasteMode();
     });
     var pre = document.createElement('pre');
     pre.className = 'term'; pre.id = 'termPre';
