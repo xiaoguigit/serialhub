@@ -258,6 +258,26 @@ try {
     $visible = Invoke-Cdp "(function(){var t=document.getElementById('termTools');return getComputedStyle(t).display;})()"
     if ($visible -ne 'flex') { throw "terminal clipboard tools not visible: $visible" }
     Write-Host '  [PASS] terminal clipboard buttons are visible in terminal view'
+
+    $saved = Invoke-Cdp @"
+(function(){
+  window.__blob=null;
+  var origOpen=URL.createObjectURL;
+  URL.createObjectURL=function(b){ window.__blob=b; return origOpen.call(URL,b); };
+  var origClick=HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click=function(){};
+  document.getElementById('save').click();
+  HTMLAnchorElement.prototype.click=origClick;
+  URL.createObjectURL=origOpen;
+  if(!window.__blob) return 'no-blob';
+  return window.__blob.text();
+})()
+"@
+    if ($saved -eq 'no-blob') { throw 'save button produced no download' }
+    if ($saved -match 'HEX') { throw 'terminal export still contains HEX dump' }
+    if ($saved -notmatch 'scrollback line 0000') { throw "terminal export missing earliest content: $($saved.Substring(0,[Math]::Min(120,$saved.Length)))" }
+    if ($saved -notmatch 'scrollback line 0349') { throw 'terminal export missing latest content' }
+    Write-Host "  [PASS] save button exports terminal-rendered text ($($saved.Length) chars, no HEX dump)"
     Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }
 finally {

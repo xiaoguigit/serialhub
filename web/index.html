@@ -164,7 +164,7 @@ body.embed body, body.embed { background: #0d1117; }
     <div class="toolbar">
       <button id="pause">暂停</button>
       <button id="clear">清空</button>
-      <button id="save">保存日志</button>
+      <button id="save" title="保存终端画面文本；按住 Shift 点击导出原始 HEX/ASCII">保存日志</button>
       <select id="view" title="显示方式">
         <option value="detail">详细（分块）</option>
         <option value="ts">简洁（时间戳）</option>
@@ -856,14 +856,35 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     logEl.innerHTML='';
     var d=document.createElement('div'); d.className='empty'; d.textContent='已清空'; logEl.appendChild(d);
   };
-  document.getElementById('save').onclick = function(){
-    var lines = chunks.map(function(c){
-      return '['+c.t+'] '+c.dir.toUpperCase()+' '+c.bytes.length+'B\n  HEX  : '+toHex(c.bytes)+'\n  ASCII: '+toAscii(c.bytes);
-    });
-    var blob = new Blob([lines.join('\n\n')], {type:'text/plain;charset=utf-8'});
-    var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-    a.download='serialhub-'+new Date().toISOString().replace(/[:.]/g,'-')+'.txt'; a.click();
-    setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
+  function terminalText(){
+    var s = termSize();
+    var t = new Term(s.cols, s.rows);
+    for (var i = 0; i < chunks.length; i++){
+      if (chunks[i].dir === 'rx') t.feed(chunks[i].bytes);
+    }
+    return t.text();
+  }
+
+  function downloadText(name, text){
+    var blob = new Blob([text], {type:'text/plain;charset=utf-8'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+  }
+
+  function stamp(){ return new Date().toISOString().replace(/[:.]/g,'-'); }
+
+  document.getElementById('save').onclick = function(e){
+    if (e.shiftKey){                                   // Shift+点击：原始 HEX/ASCII 转储
+      var lines = chunks.map(function(c){
+        return '['+c.t+'] '+c.dir.toUpperCase()+' '+c.bytes.length+'B\n  HEX  : '+toHex(c.bytes)+'\n  ASCII: '+toAscii(c.bytes);
+      });
+      downloadText('serialhub-raw-'+stamp()+'.txt', lines.join('\n\n'));
+      return;
+    }
+    downloadText('serialhub-'+stamp()+'.txt', terminalText() + '\n');
   };
   document.getElementById('ts').onchange = function(){
     showTs = this.checked;
