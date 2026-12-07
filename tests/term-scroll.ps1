@@ -278,6 +278,48 @@ try {
     if ($saved -notmatch 'scrollback line 0000') { throw "terminal export missing earliest content: $($saved.Substring(0,[Math]::Min(120,$saved.Length)))" }
     if ($saved -notmatch 'scrollback line 0349') { throw 'terminal export missing latest content' }
     Write-Host "  [PASS] save button exports terminal-rendered text ($($saved.Length) chars, no HEX dump)"
+
+    $null = Invoke-Cdp "(function(){var l=document.getElementById('log');l.scrollTop=0;return l.scrollTop;})()"
+    $null = Invoke-Cdp "(function(){var p=document.getElementById('termPre');p.dispatchEvent(new KeyboardEvent('keydown',{key:'a',bubbles:true,cancelable:true}));return true;})()"
+    Start-Sleep -Milliseconds 200
+    $gap2 = [int](Invoke-Cdp "(function(){var l=document.getElementById('log');return l.scrollHeight-l.scrollTop-l.clientHeight;})()")
+    if ($gap2 -gt 5) { throw "typing did not jump to the newest data: gap $gap2" }
+    Write-Host '  [PASS] pressing a key jumps the terminal back to the newest data'
+
+    $before = [int](Invoke-Cdp "document.getElementById('termPre').textContent.length")
+    $null = Invoke-Cdp "document.getElementById('pause').click();true"
+    Send-Lines 400 8
+    Start-Sleep -Milliseconds 900
+    $pausedLen = [int](Invoke-Cdp "document.getElementById('termPre').textContent.length")
+    if ($pausedLen -ne $before) { throw "terminal rendered while paused: $before -> $pausedLen" }
+    Write-Host '  [PASS] pause freezes the terminal view'
+
+    $null = Invoke-Cdp "document.getElementById('pause').click();true"
+    Start-Sleep -Milliseconds 1200
+    $resumed = Invoke-Cdp "document.getElementById('termPre').textContent.indexOf('scrollback line 0407')>=0"
+    if (-not $resumed) { throw 'resume did not rebuild the terminal with buffered data' }
+    Write-Host '  [PASS] resume rebuilds the view including data received while paused'
+
+    $marks = Invoke-Cdp @"
+(function(){
+  var f=document.getElementById('filter');
+  f.value='scrollback line 0400';
+  f.dispatchEvent(new Event('input',{bubbles:true}));
+  return document.querySelectorAll('#termPre mark.hl').length;
+})()
+"@
+    if ([int]$marks -lt 1) { throw "terminal filter did not highlight matches: $marks" }
+    Write-Host "  [PASS] terminal filter highlights $marks match(es)"
+    $cleared = Invoke-Cdp @"
+(function(){
+  var f=document.getElementById('filter');
+  f.value='';
+  f.dispatchEvent(new Event('input',{bubbles:true}));
+  return document.querySelectorAll('#termPre mark.hl').length;
+})()
+"@
+    if ([int]$cleared -ne 0) { throw 'clearing the filter left highlights behind' }
+    Write-Host '  [PASS] clearing the filter removes highlights'
     Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }
 finally {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -34,7 +34,14 @@ namespace SerialHubUi
         private GroupBox gbMon;
         private TextBox txtActions;
         private sealed class LogChunk { public DateTime At; public byte[] Data; }
-        private readonly List<LogChunk> logChunks = new List<LogChunk>();
+        private readonly Queue<LogChunk> logChunks = new Queue<LogChunk>();
+        private readonly object rxGate = new object();
+        private readonly List<byte[]> rxPending = new List<byte[]>();
+        private bool rxFlushQueued;
+        private Button btnPauseDisplay;
+        private TextBox txtFilter;
+        private Label lblMatch;
+        private bool displayPaused;
         private long logBytes;
         private const long LogLimit = 8L * 1024 * 1024;
         private Button btnExportLog;
@@ -220,6 +227,24 @@ namespace SerialHubUi
             btnExportLog = MakeButton("导出日志…", 518, 3, 92, 22);
             btnExportLog.Click += delegate { ExportLog(); };
             dataBar.Controls.Add(btnExportLog);
+
+            btnPauseDisplay = MakeButton("暂停显示", 616, 3, 82, 22);
+            btnPauseDisplay.Click += delegate { ToggleDisplayPause(); };
+            dataBar.Controls.Add(btnPauseDisplay);
+
+            var lblFilter = MakeLabel("过滤", 706, 6);
+            lblFilter.AutoSize = true;
+            dataBar.Controls.Add(lblFilter);
+
+            txtFilter = new TextBox();
+            txtFilter.SetBounds(742, 4, 150, 20);
+            txtFilter.TextChanged += delegate { UpdateMatchLabel(); };
+            dataBar.Controls.Add(txtFilter);
+
+            lblMatch = new Label();
+            lblMatch.SetBounds(898, 6, 46, 18);
+            lblMatch.ForeColor = Color.FromArgb(110, 118, 129);
+            dataBar.Controls.Add(lblMatch);
 
             var sendBar = new Panel();
             sendBar.Dock = DockStyle.Bottom;
@@ -1106,7 +1131,7 @@ namespace SerialHubUi
                                 bool isTx = ev == "tx";
                                 if (isTx && !(chkShowTx != null && chkShowTx.Checked)) continue;
                                 byte[] copy = data;
-                                try { BeginInvoke(new Action(delegate { AppendData(copy); })); } catch { }
+                                QueueData(copy);
                             }
                             continue;
                         }
@@ -1151,10 +1176,11 @@ namespace SerialHubUi
             int cols = Math.Max(20, (availableWidth - 10) / cw - 1);
             int availableHeight = termScrollPanel != null ? termScrollPanel.ClientSize.Height : termView.ClientSize.Height;
             int rows = Math.Max(5, (availableHeight - 8) / ch);
+            bool resized = screen == null || screen.Cols != cols || screen.Rows != rows;
             if (screen == null) screen = new TermScreen(cols, rows);
             else if (screen.Cols != cols || screen.Rows != rows) screen.Resize(cols, rows);
             termView.Screen = screen;
-            UpdateTermExtent(false);
+            if (resized) UpdateTermExtent(false);
         }
 
         private void UpdateTermExtent(bool followBottom)
@@ -1162,16 +1188,54 @@ namespace SerialHubUi
             if (termView == null || termScrollPanel == null || screen == null) return;
             int lineH = TermLineHeight();
             int contentHeight = Math.Max(termScrollPanel.ClientSize.Height, screen.TotalLines * lineH + 4);
-            termView.Size = new Size(Math.Max(1, termScrollPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth), contentHeight);
-            termScrollPanel.PerformLayout();
+            int width = Math.Max(1, termScrollPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
+            if (termView.Width != width || termView.Height != contentHeight)
+            {
+                termView.Size = new Size(width, contentHeight);
+                termScrollPanel.PerformLayout();
+            }
             termView.Invalidate();
             if (followBottom && termScrollPanel.VerticalScroll.Visible)
             {
                 int bottom = Math.Max(termScrollPanel.VerticalScroll.Minimum,
                     termScrollPanel.VerticalScroll.Maximum - termScrollPanel.VerticalScroll.LargeChange + 1);
-                termScrollPanel.VerticalScroll.Value = bottom;
-                termScrollPanel.PerformLayout();
+                if (termScrollPanel.VerticalScroll.Value != bottom)
+                {
+                    termScrollPanel.VerticalScroll.Value = bottom;
+                    termScrollPanel.PerformLayout();
+                }
             }
+        }
+
+        private void QueueData(byte[] data)
+        {
+            if (data == null || data.Length == 0) return;
+            lock (rxGate)
+            {
+                rxPending.Add(data);
+                if (rxFlushQueued) return;          // 已有一次待处理的刷新，合并进这一批
+                rxFlushQueued = true;
+            }
+            try { BeginInvoke(new Action(FlushRx)); }
+            catch { lock (rxGate) { rxFlushQueued = false; } }
+        }
+
+        private void FlushRx()
+        {
+            List<byte[]> batch;
+            lock (rxGate)
+            {
+                if (rxPending.Count == 0) { rxFlushQueued = false; return; }
+                batch = new List<byte[]>(rxPending);
+                rxPending.Clear();
+                rxFlushQueued = false;
+            }
+            int total = 0;
+            foreach (var d in batch) total += d.Length;
+            var all = new byte[total];
+            int off = 0;
+            foreach (var d in batch) { Buffer.BlockCopy(d, 0, all, off, d.Length); off += d.Length; }
+            AppendData(all);
         }
 
         private void AppendData(byte[] b)
@@ -1184,18 +1248,60 @@ namespace SerialHubUi
             }
             if (b != null && b.Length > 0)
             {
-                logChunks.Add(new LogChunk { At = DateTime.Now, Data = b });
+                logChunks.Enqueue(new LogChunk { At = DateTime.Now, Data = b });
                 logBytes += b.Length;
                 while (logBytes > LogLimit && logChunks.Count > 1)
                 {
-                    logBytes -= logChunks[0].Data.Length;
-                    logChunks.RemoveAt(0);
+                    logBytes -= logChunks.Peek().Data.Length;
+                    logChunks.Dequeue();
                 }
             }
+            if (displayPaused) return;              // 暂停：只入缓冲，恢复显示时重建
             EnsureScreen();
             if (screen == null) return;
             screen.Feed(b);
             UpdateTermExtent(followBottom);
+        }
+
+        private void ToggleDisplayPause()
+        {
+            displayPaused = !displayPaused;
+            if (btnPauseDisplay != null) btnPauseDisplay.Text = displayPaused ? "继续显示" : "暂停显示";
+            if (!displayPaused) ResumeDisplay();
+            Action(displayPaused ? "暂停显示" : "恢复显示", "串口数据页签");
+        }
+
+        private void ResumeDisplay()
+        {
+            EnsureScreen();
+            if (screen == null) return;
+            screen.Clear();
+            foreach (var c in logChunks) screen.Feed(c.Data);
+            UpdateTermExtent(true);
+            UpdateMatchLabel();
+        }
+
+        private void UpdateMatchLabel()
+        {
+            if (termView == null) return;
+            string f = txtFilter != null ? txtFilter.Text.Trim() : "";
+            termView.Filter = f;
+            int n = 0;
+            if (f.Length > 0 && f.Length <= 100 && screen != null)
+            {
+                for (int y = 0; y < screen.TotalLines; y++)
+                {
+                    string line = screen.DisplayLine(y);
+                    int idx = 0;
+                    while ((idx = line.IndexOf(f, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+                    {
+                        n++; idx += f.Length;
+                        if (f.Length == 0) break;
+                    }
+                }
+            }
+            if (lblMatch != null) lblMatch.Text = f.Length == 0 ? "" : ("匹配 " + n);
+            termView.Invalidate();
         }
 
         // ---------------------------------------------------------------- sending
@@ -1413,6 +1519,7 @@ namespace SerialHubUi
                 if (list.Items[i].SubItems[5].Text != s) list.Items[i].SubItems[5].Text = s;
             }
             if (tabs.SelectedIndex == 1) TailLog();
+            if (txtFilter != null && txtFilter.Text.Trim().Length > 0) UpdateMatchLabel();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

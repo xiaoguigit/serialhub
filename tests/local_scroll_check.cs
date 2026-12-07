@@ -49,6 +49,49 @@ internal static class LocalScrollCheck
             }
             Console.WriteLine("PASS local scrollbar: {0} history lines, range {1}px",
                 screen.ScrollbackLines, panel.VerticalScroll.Maximum);
+
+            // 高频吞吐：3 万块 64 字节，防止历史缓冲裁剪退化成 O(n^2)
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var busy = new TermScreen(80, 24);
+            var chunk = new byte[64];
+            for (int i = 0; i < chunk.Length; i++) chunk[i] = (byte)'x';
+            for (int i = 0; i < 30000; i++) busy.Feed(chunk);
+            watch.Stop();
+            if (watch.ElapsedMilliseconds > 5000)
+            {
+                Console.Error.WriteLine("FAIL terminal throughput: {0} ms", watch.ElapsedMilliseconds);
+                return 1;
+            }
+            Console.WriteLine("PASS terminal throughput: 30000x64B in {0} ms", watch.ElapsedMilliseconds);
+
+            // 过滤高亮：同一屏幕渲染两次，带 Filter 的图像应出现黄色像素
+            var oldSize = view.Size;
+            view.Size = new Size(620, 200);
+            Application.DoEvents();
+            using (var a = new Bitmap(view.Width, view.Height))
+            using (var b = new Bitmap(view.Width, view.Height))
+            {
+                view.Filter = "";
+                view.DrawToBitmap(a, new Rectangle(0, 0, view.Width, view.Height));
+                view.Filter = "line 0005";
+                view.DrawToBitmap(b, new Rectangle(0, 0, view.Width, view.Height));
+
+                int yellow = 0;
+                for (int y = 0; y < b.Height; y++)
+                    for (int x = 0; x < b.Width; x++)
+                    {
+                        Color c = b.GetPixel(x, y);
+                        if (c.R > 60 && c.G > 50 && c.B < 40) yellow++;
+                    }
+                if (yellow < 20)
+                {
+                    Console.Error.WriteLine("FAIL filter highlight: yellow pixels={0}", yellow);
+                    return 1;
+                }
+                Console.WriteLine("PASS filter highlight: {0} highlighted pixels", yellow);
+            }
+            view.Filter = "";
+            view.Size = oldSize;
             return 0;
         }
     }

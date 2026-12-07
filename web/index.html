@@ -105,6 +105,7 @@
   body.view-term .term-tools{display:flex}
   pre.term:focus{outline:none}
   pre.term{caret-color:transparent}
+  mark.hl{background:#ffd33d;color:#101418;border-radius:2px}
   pre.stream .ts{color:var(--dim)}
   pre.stream .seg.hist{opacity:.55}
 
@@ -352,7 +353,11 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     }
     if (viewMode === 'detail'){
       var f = document.createDocumentFragment();
-      for (var i = 0; i < chunks.length; i++) f.appendChild(render(chunks[i]));
+      var q = filterText();
+      for (var i = 0; i < chunks.length; i++){
+        if (q && !matches(chunks[i].bytes)) continue;
+        f.appendChild(render(chunks[i]));
+      }
       logEl.appendChild(f);
     } else {
       ensureStream();
@@ -400,7 +405,8 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   Term.prototype.scrollUp = function(){
     var old = this.grid.shift();
     this.scrollback.push(old);
-    if (this.scrollback.length > this.maxScrollback) this.scrollback.shift();
+    if (this.scrollback.length > this.maxScrollback + 512)
+      this.scrollback.splice(0, this.scrollback.length - this.maxScrollback);
     var row = new Array(this.cols);
     for (var j=0;j<this.cols;j++) row[j] = ' ';
     this.grid.push(row);
@@ -678,6 +684,8 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     e.stopPropagation();
     sendRawBytes(bytes);
     if (localEcho && term){ term.feed(new Uint8Array(bytes)); scheduleTerm(); }
+    if (!paused){ autoScroll = true; var ab=document.getElementById('auto'); if(ab) ab.checked=true;
+                  logEl.scrollTop = logEl.scrollHeight; }   // 打字后始终跟到最新
   }
 
   function termDom(){
@@ -714,15 +722,18 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     logEl.appendChild(wrap);
   }
 
-  function replayTerm(){
+  function replayTerm(all){
     var pre = document.getElementById('termPre');
     if (!pre) return;
     var s = termSize();
     term = new Term(s.cols, s.rows);
-    var total = 0, start = chunks.length;
-    for (var i = chunks.length - 1; i >= 0; i--){
-      total += chunks[i].bytes.length; start = i;
-      if (total > 65536) break;
+    var start = 0;
+    if (!all){
+      var total = 0; start = chunks.length;
+      for (var i = chunks.length - 1; i >= 0; i--){
+        total += chunks[i].bytes.length; start = i;
+        if (total > 65536) break;
+      }
     }
     for (var k = start; k < chunks.length; k++){
       if (chunks[k].dir === 'rx') term.feed(chunks[k].bytes);
@@ -730,12 +741,42 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     renderTerm();
   }
 
+  function filterText(){
+    var el = document.getElementById('filter');
+    return el ? el.value.trim() : '';
+  }
+
+  function escHtml(s){
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function hlHtml(text, f){
+    if (!f) return escHtml(text);
+    var re = new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    var out = '', last = 0, m;
+    while ((m = re.exec(text)) !== null){
+      out += escHtml(text.slice(last, m.index)) +
+             '<mark class="hl">' + escHtml(m[0]) + '</mark>';
+      last = m.index + m[0].length;
+      if (m[0].length === 0) re.lastIndex++;
+    }
+    return out + escHtml(text.slice(last));
+  }
+
+  function countHits(text, f){
+    if (!f) return 0;
+    var re = new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    var m = text.match(re);
+    return m ? m.length : 0;
+  }
+
   function renderTerm(){
     if (!term) return;
     var pre = document.getElementById('termPre');
     if (!pre) return;
     var follow = autoScroll && (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 80;
-    pre.textContent = term.text();
+    var text = term.text(), f = filterText();
+    if (f) pre.innerHTML = hlHtml(text, f); else pre.textContent = text;
     var cur = document.getElementById('termCursor');
     if (cur){
       var m = measureTerm();
@@ -802,8 +843,11 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     head.innerHTML = '<span class="tag '+rec.dir+'">'+rec.dir.toUpperCase()+'</span>' +
                      '<span class="time">'+(rec.hist?'历史':(showTs?rec.t:''))+'</span>' +
                      '<span class="len">'+rec.bytes.length+' B</span>';
-    var a = document.createElement('pre'); a.className='ascii'; a.textContent = toAscii(rec.bytes);
-    var h = document.createElement('pre'); h.className='hex'; h.textContent = toHex(rec.bytes);
+    var f = filterText();
+    var a = document.createElement('pre'); a.className='ascii';
+    var h = document.createElement('pre'); h.className='hex';
+    if (f){ a.innerHTML = hlHtml(toAscii(rec.bytes), f); h.innerHTML = hlHtml(toHex(rec.bytes), f); }
+    else { a.textContent = toAscii(rec.bytes); h.textContent = toHex(rec.bytes); }
     el.appendChild(head); el.appendChild(a); el.appendChild(h);
     return el;
   }
@@ -849,6 +893,13 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   // ------------------------------------------------------------ toolbar
   document.getElementById('pause').onclick = function(){
     paused = !paused; this.textContent = paused?'继续':'暂停'; this.classList.toggle('on',paused);
+    if (!paused){
+      if (viewMode === 'term'){ term = null; termDom(); replayTerm(true); logEl.scrollTop = logEl.scrollHeight; }
+      else rebuild();
+      toast('已恢复显示');
+    } else {
+      toast('已暂停显示，数据仍在后台记录');
+    }
   };
   document.getElementById('clear').onclick = function(){
     chunks=[]; frames=0; updateStats();
@@ -903,13 +954,22 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     if (localEcho) toast('本地回显已开：设备本身也回显时会出现重复字符');
   };
   document.getElementById('filter').oninput = function(){
-    var f=this.value.trim().toLowerCase();
-    var nodes=logEl.querySelectorAll('.chunk');
-    for(var i=0;i<nodes.length;i++){
-      var rec=chunks[i]; if(!rec) continue;
-      var hit=!f || toAscii(rec.bytes).toLowerCase().indexOf(f)>=0 || toHex(rec.bytes).toLowerCase().indexOf(f)>=0;
-      nodes[i].style.display = hit?'':'none';
+    var f = filterText();
+    if (viewMode === 'term'){
+      renderTerm();
+      var mark = logEl.querySelector('mark.hl');
+      if (mark && mark.scrollIntoView) mark.scrollIntoView({ block:'center' });
+      var hits = term ? countHits(term.text(), f) : 0;
+      toast(f ? ('匹配 ' + hits + ' 处') : '已清除过滤');
+      return;
     }
+    rebuild();
+    var total = 0, q = f.toLowerCase();
+    if (q) for (var i=0;i<chunks.length;i++){
+      if (toAscii(chunks[i].bytes).toLowerCase().indexOf(q)>=0 ||
+          toHex(chunks[i].bytes).toLowerCase().indexOf(q)>=0) total++;
+    }
+    toast(f ? ('匹配 ' + total + ' 个数据块') : '已清除过滤');
   };
   var modeBtns = document.querySelectorAll('#mode button');
   for (var i=0;i<modeBtns.length;i++){

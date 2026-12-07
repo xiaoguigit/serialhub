@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 
@@ -73,7 +73,8 @@ namespace SerialHubUi
             char[] old = new char[Cols];
             Array.Copy(grid[0], old, Cols);
             scrollback.Add(old);
-            if (scrollback.Count > MaxScrollback) scrollback.RemoveAt(0);
+            if (scrollback.Count > MaxScrollback + 512)
+                scrollback.RemoveRange(0, scrollback.Count - MaxScrollback);
             for (int y = 1; y < Rows; y++) grid[y - 1] = grid[y];
             char[] blank = new char[Cols];
             for (int x = 0; x < Cols; x++) blank[x] = ' ';
@@ -276,6 +277,7 @@ namespace SerialHubUi
     internal sealed class TermView : System.Windows.Forms.Control
     {
         public TermScreen Screen;
+        public string Filter = "";
 
         public TermView()
         {
@@ -294,19 +296,33 @@ namespace SerialHubUi
             if (Screen == null) return;
             var font = Font;
             var brush = new System.Drawing.SolidBrush(ForeColor);
+            var hi = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(95, 255, 214, 0));
             try
             {
                 float lineH = font.GetHeight(e.Graphics);
+                float cw = e.Graphics.MeasureString("MMMMMMMMMM", font).Width / 10f;
                 int first = Math.Max(0, (int)(e.ClipRectangle.Top / lineH));
                 int last = Math.Min(Screen.TotalLines, (int)(e.ClipRectangle.Bottom / lineH) + 1);
+                string filter = (Filter ?? "").Trim();
+                if (filter.Length > 100) filter = filter.Substring(0, 100);
                 for (int y = first; y < last; y++)
                 {
                     string line = Screen.DisplayLine(y);
-                    if (line.Length > 0)
-                        e.Graphics.DrawString(line, font, brush, 2f, 2f + y * lineH);
+                    if (line.Length == 0) continue;
+                    if (filter.Length > 0)
+                    {
+                        int idx = 0;
+                        while ((idx = line.IndexOf(filter, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+                        {
+                            e.Graphics.FillRectangle(hi, 2f + idx * cw, 2f + y * lineH, filter.Length * cw, lineH);
+                            idx += filter.Length;
+                            if (idx >= line.Length) break;
+                        }
+                    }
+                    e.Graphics.DrawString(line, font, brush, 2f, 2f + y * lineH);
                 }
             }
-            finally { brush.Dispose(); }
+            finally { brush.Dispose(); hi.Dispose(); }
         }
     }
 }
