@@ -3,6 +3,17 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`。
 发布时由 `release.ps1` 自动读取 `VERSION` 并写入程序集、安装包与文件名。
 
+## 1.1.13 — 2026-12-07
+
+### 修复
+
+- **升级丢失多串口配置**：安装包里的 `etc\serialhub.ini` 原来用 `ignoreversion`，每次安装都会
+  覆盖现有配置；现在改为 `onlyifdoesntexist`，只在配置文件不存在时写入
+- 绿色版不再打包 `etc` 目录，解压覆盖旧目录时不会覆盖现有配置
+- 保存配置前自动备份为 `serialhub.ini.bak`；`serialhub.ini` 丢失时自动从备份还原
+- 若配置被重置为出厂默认（COM1/2101/8080）而 `logs\ports.json` 仍有多口记录，
+  启动时自动按 `ports.json` 恢复（含串口、波特率、TCP/Web 端口）
+
 ## 1.1.12 — 2026-12-07
 
 ### 修复

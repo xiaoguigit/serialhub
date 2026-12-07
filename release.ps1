@@ -63,7 +63,7 @@ foreach ($tool in @('serialhub_mcp.py', 'serialctl.py')) {
     }
 }
 
-foreach ($d in @('bin', 'web', 'clients', 'etc', 'docs', 'tools')) {
+foreach ($d in @('bin', 'web', 'clients', 'docs', 'tools')) {
     $src = Join-Path $Root $d
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $stage $d) -Recurse -Force

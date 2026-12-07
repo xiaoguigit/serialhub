@@ -1,4 +1,4 @@
-﻿; SerialHub installer (Inno Setup 6)
+; SerialHub installer (Inno Setup 6)
 ;   ISCC.exe /DVer=1.0.0 serialhub.iss
 #define AppName "SerialHub 串口代理"
 #ifndef AppVer
@@ -53,7 +53,7 @@ Source: "..\bin\com2tcp.bat"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\bin\com2tcp-rfc2217.bat"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\web\*";           DestDir: "{app}\web"; Flags: ignoreversion skipifsourcedoesntexist; Excludes: "*.cs,ports.json"
 Source: "..\clients\*";       DestDir: "{app}\clients"; Flags: ignoreversion
-Source: "..\etc\serialhub.ini"; DestDir: "{app}\etc"; Flags: ignoreversion uninsneveruninstall
+Source: "..\etc\serialhub.ini"; DestDir: "{app}\etc"; Flags: onlyifdoesntexist uninsneveruninstall skipifsourcedoesntexist
 Source: "..\docs\*";          DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\tools\*";         DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__\*,*.pyc"
 

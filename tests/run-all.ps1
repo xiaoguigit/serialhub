@@ -88,6 +88,18 @@ Step 'local terminal scrollback' {
     if ($LASTEXITCODE -ne 0) { throw 'local terminal scrollback test failed' }
 }
 
+Step 'profile recovery' {
+    $dir = Join-Path $env:TEMP ('prec-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $out = Join-Path $dir 'profile_recover.exe'
+    & $csc /nologo /target:exe "/out:$out" (Join-Path $Root 'tests\profile_recover.cs') (Join-Path $Root 'ui\Profiles.cs') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'profile recovery test compile failed' }
+    & $out
+    $code = $LASTEXITCODE
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0) { throw 'profile recovery test failed' }
+}
+
 Step 'web terminal scrollback + clipboard' {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tests\term-scroll.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'terminal scrollback browser test failed' }

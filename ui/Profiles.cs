@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -87,7 +87,17 @@ namespace SerialHubUi
         public static List<Profile> Load()
         {
             var list = new List<Profile>();
-            if (!File.Exists(Paths.Ini)) return list;
+            RestoreBackupIfMissing();
+            if (!File.Exists(Paths.Ini))
+            {
+                var recovered = RecoverFromPortsJson();
+                if (recovered.Count > 0)
+                {
+                    try { Save(recovered); } catch { }
+                    return recovered;
+                }
+                return list;
+            }
 
             string section = "";
             var values = new Dictionary<string, Dictionary<string, string>>();
@@ -161,9 +171,87 @@ namespace SerialHubUi
             }
             if (list.Count == 0)
             {
+                var rec = RecoverFromPortsJson();
+                if (rec.Count > 0)
+                {
+                    try { Save(rec); } catch { }
+                    return rec;
+                }
                 list.Add(new Profile());
             }
+            else if (list.Count == 1 && IsFactoryDefault(list[0]))
+            {
+                // 旧安装包的 ignoreversion 会覆盖配置；只剩出厂默认而 ports.json 更完整时恢复
+                var rec = RecoverFromPortsJson();
+                if (rec.Count > 0 && !(rec.Count == 1 && rec[0].TcpPort == list[0].TcpPort))
+                {
+                    try { Save(rec); } catch { }
+                    return rec;
+                }
+            }
             return list;
+        }
+
+        private static bool IsFactoryDefault(Profile p)
+        {
+            return string.Equals(p.Section, "com1", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(p.Port, "COM1", StringComparison.OrdinalIgnoreCase)
+                && p.TcpPort == 2101 && p.WebPort == 8080;
+        }
+
+        private static void RestoreBackupIfMissing()
+        {
+            try
+            {
+                string bak = Paths.Ini + ".bak";
+                if (File.Exists(Paths.Ini) || !File.Exists(bak)) return;
+                File.Copy(bak, Paths.Ini, false);
+            }
+            catch { }
+        }
+
+        /// <summary>Rebuild profiles from logs\ports.json (last-resort recovery after a config loss).</summary>
+        private static List<Profile> RecoverFromPortsJson()
+        {
+            var list = new List<Profile>();
+            try
+            {
+                string path = Paths.PortsJson;
+                if (!File.Exists(path)) return list;
+                string json = File.ReadAllText(path);
+                var re = new System.Text.RegularExpressions.Regex(
+                    "\"section\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"name\"\\s*:\\s*\"([^\"]*)\"" +
+                    "\\s*,\\s*\"serial\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"tcp\"\\s*:\\s*(\\d+)" +
+                    "\\s*,\\s*\"web\"\\s*:\\s*(\\d+)");
+                foreach (System.Text.RegularExpressions.Match m in re.Matches(json))
+                {
+                    var p = new Profile();
+                    p.Section = m.Groups[1].Value;
+                    p.Name = m.Groups[2].Value;
+                    ParseSerialDesc(p, m.Groups[3].Value);
+                    p.TcpPort = Int(m.Groups[4].Value, p.TcpPort);
+                    int web = Int(m.Groups[5].Value, 0);
+                    if (web > 0) { p.WebPort = web; p.EnableWeb = true; }
+                    else p.EnableWeb = false;
+                    list.Add(p);
+                }
+            }
+            catch { list.Clear(); }
+            return list;
+        }
+
+        private static void ParseSerialDesc(Profile p, string desc)
+        {
+            if (string.IsNullOrEmpty(desc)) return;
+            string[] parts = desc.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 0) p.Port = parts[0];
+            if (parts.Length > 1) p.Baud = Int(parts[1], p.Baud);
+            if (parts.Length > 2 && parts[2].Length >= 3)
+            {
+                p.Data = parts[2].Substring(0, 1);
+                p.Parity = parts[2].Substring(1, 1);
+                p.StopBits = parts[2].Substring(2);
+            }
         }
 
         private static string Get(Dictionary<string, string> d, string k, string def)
@@ -180,6 +268,11 @@ namespace SerialHubUi
 
         public static void Save(List<Profile> profiles)
         {
+            try
+            {
+                if (File.Exists(Paths.Ini)) File.Copy(Paths.Ini, Paths.Ini + ".bak", true);
+            }
+            catch { }
             var sb = new StringBuilder();
             sb.AppendLine("# SerialHub configuration - one [com*] section per serial port");
             sb.AppendLine("# Edit in the control panel; restart the profile to apply.");
