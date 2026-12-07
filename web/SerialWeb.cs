@@ -34,6 +34,7 @@ namespace SerialWeb
         private static Stream upstreamStream;
         private static readonly object upLock = new object();
         private static long rxBytes;
+        private static long lastRxTicks = Environment.TickCount;
         private static long txBytes;
         private static readonly DateTime startedAt = DateTime.Now;
 
@@ -187,6 +188,13 @@ namespace SerialWeb
                     c.NoDelay = true;
                     c.SendTimeout = 5000;
                     c.ReceiveTimeout = 0;
+                    try
+                    {
+                        c.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                        c.Client.IOControl(IOControlCode.KeepAliveValues,
+                            new byte[] { 1, 0, 0, 0, 0x10, 0x27, 0, 0, 0xE8, 0x03, 0, 0 }, null);
+                    }
+                    catch { }
                     c.Connect(upstreamHost, upstreamPort);
                     lock (upLock)
                     {
@@ -200,6 +208,7 @@ namespace SerialWeb
                     {
                         int n = upstreamStream.Read(buf, 0, buf.Length);
                         if (n <= 0) break;
+                        lastRxTicks = Environment.TickCount;
                         rxBytes += n;
                         byte[] chunk = new byte[n];
                         Buffer.BlockCopy(buf, 0, chunk, 0, n);
@@ -540,6 +549,8 @@ namespace SerialWeb
             lock (upLock) up = upstreamStream != null;
             int nViewers;
             lock (viewersLock) nViewers = viewers.Count;
+            long idle = (Environment.TickCount - lastRxTicks) / 1000;
+            if (idle < 0) idle = 0;
             return "{\"version\":\"" + EscapeJson(Version) + "\"," +
                    "\"serial\":\"" + EscapeJson(serialDesc) + "\"," +
                    "\"auth\":" + (string.IsNullOrEmpty(token) ? "false" : "true") + "," +
@@ -547,6 +558,7 @@ namespace SerialWeb
                    "\"rx\":" + Interlocked.Read(ref rxBytes) + "," +
                    "\"tx\":" + Interlocked.Read(ref txBytes) + "," +
                    "\"viewers\":" + nViewers + "," +
+                   "\"idle\":" + idle + "," +
                    "\"uptime\":" + (long)(DateTime.Now - startedAt).TotalSeconds + "," +
                    "\"upstream_addr\":\"" + upstreamHost + ":" + upstreamPort + "\"}";
         }

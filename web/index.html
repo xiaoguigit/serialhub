@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -145,6 +145,7 @@ body.embed body, body.embed { background: #0d1117; }
   <div class="stat">RX <b id="rx">0</b>B</div>
   <div class="stat">TX <b id="tx">0</b>B</div>
   <div class="stat">frames <b id="frames">0</b></div>
+  <div class="stat">idle <b id="idle">-</b></div>
   <div class="stat">viewers <b id="viewers">-</b></div>
   <button id="sideToggle" title="显示/隐藏右侧面板">◧ 面板</button>
   <select id="theme" title="配色主题">
@@ -689,6 +690,7 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   }
 
   function termDom(){
+    cancelTermRender();
     logEl.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.className = 'term-wrap';
@@ -750,14 +752,18 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
+  var MAX_MARKS = 800;
+
   function hlHtml(text, f){
     if (!f) return escHtml(text);
     var re = new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    var out = '', last = 0, m;
+    var out = '', last = 0, m, n = 0;
     while ((m = re.exec(text)) !== null){
+      if (n >= MAX_MARKS){ out += escHtml(text.slice(last)); return out; }
       out += escHtml(text.slice(last, m.index)) +
              '<mark class="hl">' + escHtml(m[0]) + '</mark>';
       last = m.index + m[0].length;
+      n++;
       if (m[0].length === 0) re.lastIndex++;
     }
     return out + escHtml(text.slice(last));
@@ -790,7 +796,12 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
 
   function scheduleTerm(){
     if (termRaf) return;
-    termRaf = requestAnimationFrame(function(){ termRaf = 0; renderTerm(); });
+    var delay = filterText() ? 250 : 40;      // 过滤高亮代价高，降低重绘频率
+    termRaf = setTimeout(function(){ termRaf = 0; renderTerm(); }, delay);
+  }
+
+  function cancelTermRender(){
+    if (termRaf){ clearTimeout(termRaf); termRaf = 0; }
   }
 
   function relayoutTerm(){
@@ -799,7 +810,10 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     termDom();
     replayTerm();
   }
+  var lastRxAt = Date.now();
+
   function addChunk(dir, bytes, isHist){
+    if (dir === 'rx') lastRxAt = Date.now();
     var rec = {dir:dir, t:nowStr(), bytes:bytes, hist:!!isHist};
     chunks.push(rec); frames++;
     if (chunks.length > MAX) chunks.shift();
@@ -884,11 +898,19 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     fetch('/api/status').then(function(r){return r.json();}).then(function(j){
       document.getElementById('serial').textContent = j.serial || 'serial';
       document.getElementById('viewers').textContent = j.viewers;
+      if (typeof j.idle === 'number') lastRxAt = Date.now() - j.idle * 1000;
       var c = document.getElementById('conn');
       if (!j.upstream){ c.textContent='hub down'; c.className='pill bad'; }
     }).catch(function(){});
   }
   setInterval(poll, 3000); poll();
+  setInterval(function(){
+    var el = document.getElementById('idle');
+    if (!el) return;
+    var s = Math.max(0, Math.floor((Date.now() - lastRxAt) / 1000));
+    el.textContent = s + 's';
+    el.style.color = s >= 10 ? 'var(--bad)' : (s >= 3 ? 'var(--tx)' : 'var(--ok)');
+  }, 1000);
 
   // ------------------------------------------------------------ toolbar
   document.getElementById('pause').onclick = function(){

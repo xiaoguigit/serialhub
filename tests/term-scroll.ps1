@@ -320,6 +320,22 @@ try {
 "@
     if ([int]$cleared -ne 0) { throw 'clearing the filter left highlights behind' }
     Write-Host '  [PASS] clearing the filter removes highlights'
+
+    $capped = Invoke-Cdp @"
+(function(){
+  var f=document.getElementById('filter');
+  f.value='0';
+  f.dispatchEvent(new Event('input',{bubbles:true}));
+  return document.querySelectorAll('#termPre mark.hl').length;
+})()
+"@
+    if ([int]$capped -gt 800) { throw "highlight cap not applied: $capped marks" }
+    $null = Invoke-Cdp "(function(){var f=document.getElementById('filter');f.value='';f.dispatchEvent(new Event('input',{bubbles:true}));return true;})()"
+    Write-Host "  [PASS] highlight count capped at 800 ($capped)"
+
+    $idle = Invoke-Cdp "document.getElementById('idle').textContent"
+    if (-not $idle) { throw 'idle indicator missing' }
+    Write-Host "  [PASS] idle indicator shows '$idle'"
     Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }
 finally {
