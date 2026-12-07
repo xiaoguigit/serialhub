@@ -52,6 +52,27 @@ function Invoke-Cdp([string]$Expression) {
     return $resp.result.result.value
 }
 
+function Invoke-CdpMethod([string]$Method, $Params) {
+    $script:cdpId++
+    $id = $script:cdpId
+    $payload = @{ id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 8 -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    $ws.SendAsync((New-Object ArraySegment[byte] -ArgumentList @(,$bytes)),
+        [Net.WebSockets.WebSocketMessageType]::Text, $true,
+        [Threading.CancellationToken]::None).Wait()
+    do {
+        $buf = New-Object byte[] 1048576
+        $sb = New-Object Text.StringBuilder
+        do {
+            $r = $ws.ReceiveAsync((New-Object ArraySegment[byte] -ArgumentList @(,$buf)),
+                [Threading.CancellationToken]::None).Result
+            [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $r.Count))
+        } while (-not $r.EndOfMessage)
+        $resp = $sb.ToString() | ConvertFrom-Json
+    } while ($resp.id -ne $id)
+    return $resp
+}
+
 function Read-Writer([int]$TimeoutMs = 3000) {
     $stream = $writer.GetStream()
     $end = (Get-Date).AddMilliseconds($TimeoutMs)
@@ -320,6 +341,18 @@ try {
 "@
     if ([int]$cleared -ne 0) { throw 'clearing the filter left highlights behind' }
     Write-Host '  [PASS] clearing the filter removes highlights'
+
+    $pe = Invoke-Cdp "(function(){var f=document.getElementById('filter');var s=getComputedStyle(f);f.focus();return JSON.stringify({pe:s.pointerEvents,op:s.opacity,focus:document.activeElement===f});})()"
+    $p = $pe | ConvertFrom-Json
+    if ($p.pe -eq 'none' -or -not $p.focus) { throw "filter is not usable in terminal view: $pe" }
+    $null = Invoke-CdpMethod 'Input.insertText' @{ text = 'scrollback line 0400' }
+    Start-Sleep -Milliseconds 400
+    $typed = Invoke-Cdp "document.getElementById('filter').value"
+    if ($typed -ne 'scrollback line 0400') { throw "typing into the filter failed: '$typed'" }
+    $marks2 = Invoke-Cdp "document.querySelectorAll('#termPre mark.hl').length"
+    if ([int]$marks2 -lt 1) { throw 'filter typed in terminal view did not highlight' }
+    Write-Host "  [PASS] filter accepts typing in terminal view ($marks2 highlight(s))"
+    $null = Invoke-Cdp "(function(){var f=document.getElementById('filter');f.value='';f.dispatchEvent(new Event('input',{bubbles:true}));return true;})()"
 
     $capped = Invoke-Cdp @"
 (function(){
