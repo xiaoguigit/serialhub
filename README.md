@@ -191,6 +191,8 @@ C:\serialhub\                      ← git 仓库根目录
 ├─ 安装.cmd / 安装.ps1            一键安装（复制到 Program Files、快捷方式、防火墙）
 ├─ 卸载.cmd / 卸载.ps1            卸载
 ├─ VERSION                        版本号（面板标题会显示）
+├─ CHANGELOG.md                   完整变更记录
+├─ RELEASE_NOTES.md               面向使用者的简明版本说明
 ├─ vendor\hub4com-386.zip         第三方引擎原始包（离线可重建）
 ├─ tests\                         自检与 UI 自动化脚本
 ├─ docs\                          截图

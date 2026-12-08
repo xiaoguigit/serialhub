@@ -41,6 +41,7 @@ Source: "..\SerialHub.exe";   DestDir: "{app}"; Flags: ignoreversion
 Source: "..\VERSION";         DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md";       DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md";    DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\RELEASE_NOTES.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\LICENSE";         DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\vendor\GPL-2.0.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion

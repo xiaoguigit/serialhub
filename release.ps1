@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
     Build the portable (green) package:  dist\SerialHub-<version>-portable.zip
     The zip contains a self-contained folder; unzip anywhere and run SerialHub.exe.
@@ -44,6 +44,7 @@ Copy-Item (Join-Path $Root 'SerialHub.exe') $stage -Force
 Copy-Item (Join-Path $Root 'VERSION') $stage -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root 'README.md') $stage -Force
 Copy-Item (Join-Path $Root 'CHANGELOG.md') $stage -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $Root 'RELEASE_NOTES.md') $stage -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root 'LICENSE') $stage -Force
 Copy-Item (Join-Path $Root 'THIRD_PARTY_NOTICES.md') $stage -Force
 Copy-Item (Join-Path $Root 'serialhub.ps1') $stage -Force
