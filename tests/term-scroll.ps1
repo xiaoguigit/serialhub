@@ -400,6 +400,31 @@ try {
     $got = ($sentHex | ForEach-Object { $_.ToString('X2') }) -join ' '
     if ($got -ne 'AA 55 01') { throw "web hex send mismatch: '$got'" }
     Write-Host '  [PASS] web HEX send accepts 0x/commas and sends AA 55 01'
+
+    $null = Read-WriterBytes 200
+    $esc = [char]27
+    $ansi = [Text.Encoding]::ASCII.GetBytes("$esc[31mRED-DIR$esc[0m $esc[1;34mBLUE-FILE$esc[0m`r`n")
+    $stream2 = $writer.GetStream()
+    $stream2.Write($ansi, 0, $ansi.Length); $stream2.Flush()
+    Start-Sleep -Milliseconds 900
+    $color = Invoke-Cdp @"
+(function(){
+  var p=document.getElementById('termPre');
+  var spans=p.querySelectorAll('span[style]');
+  var red=null, blue=null;
+  for (var i=0;i<spans.length;i++){
+    var s=spans[i].getAttribute('style')||'';
+    if (spans[i].textContent.indexOf('RED-DIR')>=0) red=s;
+    if (spans[i].textContent.indexOf('BLUE-FILE')>=0) blue=s;
+  }
+  return JSON.stringify({spans:spans.length,red:red,blue:blue,text:p.textContent.indexOf('RED-DIR')>=0});
+})()
+"@
+    $c = $color | ConvertFrom-Json
+    if (-not $c.text -or $c.spans -lt 1 -or -not $c.red -or $c.red -notmatch 'color') { throw "ANSI color not rendered: $color" }
+    if ($c.blue -notmatch 'font-weight') { throw "ANSI bold not rendered: $color" }
+    Write-Host "  [PASS] ANSI colors render in terminal view ($($c.spans) styled span(s))"
+
     $null = Invoke-Cdp "(function(){document.getElementById('enc').value='ascii';document.getElementById('crlf').checked=true;document.getElementById('sendbox').value='';return true;})()"
     Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }

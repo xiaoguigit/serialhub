@@ -385,19 +385,51 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   }
 
   // ------------------------------------------------------------ terminal emulator (VT100 subset)
+  var ANSI16 = ['#000000','#cd0000','#00cd00','#cdcd00','#0000ee','#cd00cd','#00cdcd','#e5e5e5',
+                '#7f7f7f','#ff0000','#00ff00','#ffff00','#5c5cff','#ff00ff','#00ffff','#ffffff'];
+  function ansi256(i){
+    if (i < 16) return ANSI16[i] || '#ffffff';
+    if (i >= 232){ var v = 8 + (i - 232) * 10; return 'rgb(' + v + ',' + v + ',' + v + ')'; }
+    var n = i - 16, r = Math.floor(n / 36), g = Math.floor((n % 36) / 6), b = n % 6;
+    function c(x){ return x === 0 ? 0 : 55 + x * 40; }
+    return 'rgb(' + c(r) + ',' + c(g) + ',' + c(b) + ')';
+  }
+
   function Term(cols, rows){
     this.cols = cols; this.rows = rows;
     this.maxScrollback = 5000;
+    this.styles = [null];
+    this.styleMap = {};
     this.reset();
   }
+  Term.prototype.styleId = function(fg, bg, flags){
+    var key = (fg || '') + '|' + (bg || '') + '|' + flags;
+    var id = this.styleMap[key];
+    if (id === undefined){
+      id = this.styles.length;
+      this.styles.push({ fg: fg, bg: bg, flags: flags });
+      this.styleMap[key] = id;
+    }
+    return id;
+  };
+  Term.prototype.applyStyle = function(){
+    if (!this.fg && !this.bg && !this.bold && !this.dim && !this.underline && !this.inverse){ this.cur = 0; return; }
+    this.cur = this.styleId(this.fg, this.bg,
+      (this.bold ? 1 : 0) | (this.dim ? 2 : 0) | (this.underline ? 4 : 0) | (this.inverse ? 8 : 0));
+  };
+  Term.prototype.blankRow = function(style){
+    var n = this.cols, ch = new Array(n), st = new Array(n), s = style || 0;
+    for (var j = 0; j < n; j++){ ch[j] = ' '; st[j] = s; }
+    return { ch: ch, st: st };
+  };
   Term.prototype.reset = function(){
     this.scrollback = [];
     this.grid = [];
-    for (var i=0;i<this.rows;i++){
-      var row = new Array(this.cols);
-      for (var j=0;j<this.cols;j++) row[j] = ' ';
-      this.grid.push(row);
-    }
+    this.cur = 0;
+    this.fg = null; this.bg = null;
+    this.bold = false; this.dim = false; this.underline = false; this.inverse = false;
+    this.applyStyle();
+    for (var i = 0; i < this.rows; i++) this.grid.push(this.blankRow(0));
     this.x = 0; this.y = 0;
     this.state = 0; this.buf = '';
     this.sx = 0; this.sy = 0;
@@ -407,9 +439,7 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     this.scrollback.push(old);
     if (this.scrollback.length > this.maxScrollback + 512)
       this.scrollback.splice(0, this.scrollback.length - this.maxScrollback);
-    var row = new Array(this.cols);
-    for (var j=0;j<this.cols;j++) row[j] = ' ';
-    this.grid.push(row);
+    this.grid.push(this.blankRow(0));
   };
   Term.prototype.nl = function(){
     this.y++;
@@ -417,26 +447,68 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   };
   Term.prototype.put = function(ch){
     if (this.x >= this.cols){ this.x = 0; this.nl(); }
-    this.grid[this.y][this.x] = ch;
+    var row = this.grid[this.y];
+    row.ch[this.x] = ch;
+    row.st[this.x] = this.cur;
     this.x++;
   };
+  Term.prototype.eraseCell = function(row, x){
+    row.ch[x] = ' ';
+    row.st[x] = this.cur;
+  };
   Term.prototype.eraseLine = function(mode){
-    var y = this.y, x;
-    if (mode === 0) for (x=this.x;x<this.cols;x++) this.grid[y][x]=' ';
-    else if (mode === 1) for (x=0;x<=this.x && x<this.cols;x++) this.grid[y][x]=' ';
-    else for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+    var y = this.y, x, row = this.grid[y];
+    if (mode === 0) for (x = this.x; x < this.cols; x++) this.eraseCell(row, x);
+    else if (mode === 1) for (x = 0; x <= this.x && x < this.cols; x++) this.eraseCell(row, x);
+    else for (x = 0; x < this.cols; x++) this.eraseCell(row, x);
   };
   Term.prototype.eraseDisplay = function(mode){
-    var x, y;
+    var x, y, row;
     if (mode === 0){
       this.eraseLine(0);
-      for (y=this.y+1;y<this.rows;y++) for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+      for (y = this.y + 1; y < this.rows; y++){
+        row = this.grid[y];
+        for (x = 0; x < this.cols; x++) this.eraseCell(row, x);
+      }
     } else if (mode === 1){
-      for (y=0;y<this.y;y++) for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+      for (y = 0; y < this.y; y++){
+        row = this.grid[y];
+        for (x = 0; x < this.cols; x++) this.eraseCell(row, x);
+      }
       this.eraseLine(1);
     } else {
-      for (y=0;y<this.rows;y++) for (x=0;x<this.cols;x++) this.grid[y][x]=' ';
+      for (y = 0; y < this.rows; y++){
+        row = this.grid[y];
+        for (x = 0; x < this.cols; x++) this.eraseCell(row, x);
+      }
     }
+  };
+  Term.prototype.sgr = function(p){
+    if (!p.length) p = [0];
+    for (var i = 0; i < p.length; i++){
+      var n = p[i];
+      if (n === 0){ this.fg = null; this.bg = null; this.bold = this.dim = this.underline = this.inverse = false; }
+      else if (n === 1) this.bold = true;
+      else if (n === 2) this.dim = true;
+      else if (n === 4) this.underline = true;
+      else if (n === 7) this.inverse = true;
+      else if (n === 22){ this.bold = false; this.dim = false; }
+      else if (n === 24) this.underline = false;
+      else if (n === 27) this.inverse = false;
+      else if (n >= 30 && n <= 37) this.fg = ANSI16[n - 30];
+      else if (n >= 90 && n <= 97) this.fg = ANSI16[n - 90 + 8];
+      else if (n >= 40 && n <= 47) this.bg = ANSI16[n - 40];
+      else if (n >= 100 && n <= 107) this.bg = ANSI16[n - 100 + 8];
+      else if (n === 39) this.fg = null;
+      else if (n === 49) this.bg = null;
+      else if (n === 38 || n === 48){
+        var isBg = (n === 48), col = null;
+        if (p[i + 1] === 5 && i + 2 < p.length){ col = ansi256(p[i + 2]); i += 2; }
+        else if (p[i + 1] === 2 && i + 4 < p.length){ col = 'rgb(' + p[i + 2] + ',' + p[i + 3] + ',' + p[i + 4] + ')'; i += 4; }
+        if (col){ if (isBg) this.bg = col; else this.fg = col; }
+      }
+    }
+    this.applyStyle();
   };
   Term.prototype.csi = function(p, final){
     var n, i, row;
@@ -453,34 +525,28 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
       case 'd': this.y = Math.max(0, Math.min(this.rows-1, (p[0]||1)-1)); break;
       case 'J': this.eraseDisplay(p[0]||0); break;
       case 'K': this.eraseLine(p[0]||0); break;
+      case 'm': this.sgr(p); break;
       case 'X':
-        n = p[0]||1;
-        for (i=0;i<n && this.x+i<this.cols;i++) this.grid[this.y][this.x+i]=' ';
+        n = p[0]||1; row = this.grid[this.y];
+        for (i=0;i<n && this.x+i<this.cols;i++) this.eraseCell(row, this.x+i);
         break;
       case 'P':
         n = p[0]||1; row = this.grid[this.y];
-        row.splice(this.x, n);
-        while (row.length < this.cols) row.push(' ');
+        row.ch.splice(this.x, n); row.st.splice(this.x, n);
+        while (row.ch.length < this.cols){ row.ch.push(' '); row.st.push(0); }
         break;
       case '@':
         n = p[0]||1; row = this.grid[this.y];
-        for (i=0;i<n;i++) row.splice(this.x, 0, ' ');
-        row.length = this.cols;
+        for (i=0;i<n;i++){ row.ch.splice(this.x, 0, ' '); row.st.splice(this.x, 0, 0); }
+        row.ch.length = this.cols; row.st.length = this.cols;
         break;
       case 'L':
         n = p[0]||1;
-        for (i=0;i<n;i++){
-          var blank = new Array(this.cols); for (var k=0;k<this.cols;k++) blank[k]=' ';
-          this.grid.splice(this.y, 0, blank); this.grid.pop();
-        }
+        for (i=0;i<n;i++){ this.grid.splice(this.y, 0, this.blankRow(0)); this.grid.pop(); }
         break;
       case 'M':
         n = p[0]||1;
-        for (i=0;i<n;i++){
-          this.grid.splice(this.y, 1);
-          var blank2 = new Array(this.cols); for (var k2=0;k2<this.cols;k2++) blank2[k2]=' ';
-          this.grid.push(blank2);
-        }
+        for (i=0;i<n;i++){ this.grid.splice(this.y, 1); this.grid.push(this.blankRow(0)); }
         break;
       case 's': this.sx = this.x; this.sy = this.y; break;
       case 'u': this.x = this.sx; this.y = this.sy; break;
@@ -521,11 +587,45 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     }
   };
   Term.prototype.text = function(){
-    var out = [], y;
-    for (y=0;y<this.scrollback.length;y++) out.push(this.scrollback[y].join('').replace(/\s+$/,''));
-    for (y=0;y<this.rows;y++) out.push(this.grid[y].join('').replace(/\s+$/,''));
+    var out = [], y, row;
+    for (y=0;y<this.scrollback.length;y++)
+      out.push(this.scrollback[y].ch.join('').replace(/\s+$/,''));
+    for (y=0;y<this.rows;y++)
+      out.push(this.grid[y].ch.join('').replace(/\s+$/,''));
     return out.join('\n');
   };
+  Term.prototype.hasColor = function(){ return this.styles.length > 1; };
+  Term.prototype.span = function(id, text){
+    if (!id) return escHtml(text);
+    var s = this.styles[id];
+    if (!s) return escHtml(text);
+    var fg = s.fg, bg = s.bg;
+    if (s.flags & 8){ var t = fg; fg = bg || 'var(--bg)'; bg = t || 'var(--fg)'; }
+    var css = '';
+    if (fg) css += 'color:' + fg + ';';
+    if (bg) css += 'background-color:' + bg + ';';
+    if (s.flags & 1) css += 'font-weight:700;';
+    if (s.flags & 2) css += 'opacity:.62;';
+    if (s.flags & 4) css += 'text-decoration:underline;';
+    return '<span style="' + css + '">' + escHtml(text) + '</span>';
+  };
+  Term.prototype.html = function(){
+    var rows = this.scrollback.concat(this.grid), out = [];
+    for (var y = 0; y < rows.length; y++){
+      var r = rows[y], last = r.ch.length - 1;
+      while (last >= 0 && r.ch[last] === ' ') last--;
+      var line = '', runId = -1, buf = '';
+      for (var x = 0; x <= last; x++){
+        var id = r.st[x] || 0;
+        if (id !== runId){ if (buf) line += this.span(runId, buf); buf = ''; runId = id; }
+        buf += r.ch[x];
+      }
+      if (buf) line += this.span(runId, buf);
+      out.push(line);
+    }
+    return out.join('\n');
+  };
+
 
   var term = null, termMetrics = null, termRaf = 0;
   var localEcho = false;
@@ -781,7 +881,9 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     if (!pre) return;
     var follow = autoScroll && (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 80;
     var text = term.text(), f = filterText();
-    if (f) pre.innerHTML = hlHtml(text, f); else pre.textContent = text;
+    if (f) pre.innerHTML = hlHtml(text, f);
+    else if (term.hasColor() && text.length < 250000) pre.innerHTML = term.html();
+    else pre.textContent = text;
     var cur = document.getElementById('termCursor');
     if (cur){
       var m = measureTerm();
