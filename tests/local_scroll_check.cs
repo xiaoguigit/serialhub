@@ -189,6 +189,14 @@ internal static class LocalScrollCheck
                 return 1;
             }
             Console.WriteLine("PASS ansi alignment: plain width {0}, per-char colored width {1}", wPlain, wRainbow);
+
+            var green = TermScreen.ParseHexColor("00CD00", Color.Black);
+            if (green.A != 255 || green.G != 0xCD || green.R != 0 || green.B != 0)
+            {
+                Console.Error.WriteLine("FAIL palette hex parse: A={0} R={1} G={2} B={3}", green.A, green.R, green.G, green.B);
+                return 1;
+            }
+            Console.WriteLine("PASS palette hex parse is opaque (A=255, G=0xCD)");
             view.Screen = screen;
             view.Size = oldSize;
 

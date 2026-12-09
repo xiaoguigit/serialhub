@@ -91,6 +91,18 @@ namespace SerialHubUi
             ansiPalette = (System.Drawing.Color[])p.Clone();
         }
 
+        /// <summary>RRGGBB (or #RRGGBB) to an opaque Color; returns fallback when invalid.</summary>
+        public static System.Drawing.Color ParseHexColor(string hex, System.Drawing.Color fallback)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(hex)) return fallback;
+                int v = Convert.ToInt32(hex.TrimStart('#'), 16);
+                return System.Drawing.Color.FromArgb(255, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+            }
+            catch { return fallback; }
+        }
+
         private static System.Drawing.Color AnsiColor(int i)
         {
             if (i < 0) i = 0;

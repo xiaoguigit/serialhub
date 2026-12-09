@@ -116,8 +116,7 @@ namespace SerialHubUi
                 string h = HubConfig.AnsiHex[i];
                 if (string.IsNullOrEmpty(h)) h = HubConfig.DefaultAnsiHex[i];
                 HubConfig.AnsiHex[i] = h;              // 空值填默认，保存时落盘便于用户编辑
-                try { pal[i] = Color.FromArgb(Convert.ToInt32(h, 16)); }
-                catch { pal[i] = TermScreen.DefaultAnsiPalette[i]; }
+                pal[i] = TermScreen.ParseHexColor(h, TermScreen.DefaultAnsiPalette[i]);
             }
             TermScreen.SetAnsiPalette(pal);
         }
