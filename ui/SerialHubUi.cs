@@ -224,14 +224,15 @@ namespace SerialHubUi
 
             chkHex = new CheckBox();
             chkHex.Text = "HEX";
-            chkHex.SetBounds(248, 4, 68, 22);
+            chkHex.AutoSize = true;
+            chkHex.Location = new Point(246, 5);
             chkHex.CheckedChanged += delegate { SetHexMode(chkHex.Checked); };
             dataBar.Controls.Add(chkHex);
 
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(322, 7);
+            lblTap.Location = new Point(342, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
@@ -285,7 +286,8 @@ namespace SerialHubUi
             sendLeft.Width = 64;
             chkSendHex = new CheckBox();
             chkSendHex.Text = "HEX";
-            chkSendHex.SetBounds(4, 9, 56, 20);
+            chkSendHex.AutoSize = true;
+            chkSendHex.Location = new Point(6, 9);
             chkSendHex.CheckedChanged += delegate
             {
                 if (txtSend == null) return;
