@@ -225,9 +225,10 @@ namespace SerialHubUi
             chkHex = new CheckBox();
             chkHex.Text = "HEX";
             chkHex.AutoSize = true;
-            chkHex.Location = new Point(246, 5);
+            chkHex.Location = new Point(262, 5);
             chkHex.CheckedChanged += delegate { SetHexMode(chkHex.Checked); };
             dataBar.Controls.Add(chkHex);
+            chkHex.BringToFront();
 
             lblTap = new Label();
             lblTap.Text = "未连接";
