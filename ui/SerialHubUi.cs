@@ -42,6 +42,14 @@ namespace SerialHubUi
         private TextBox txtFilter;
         private Label lblMatch;
         private bool displayPaused;
+        private CheckBox chkHex;
+        private TextBox txtHex;
+        private bool hexMode;
+        private long hexOffset;
+        private int hexLen;
+        private readonly byte[] hexBuf = new byte[16];
+        private const int HexViewBytes = 512 * 1024;
+        private const int HexTextLimit = 2500000;
         private long logBytes;
         private const long LogLimit = 8L * 1024 * 1024;
         private Button btnExportLog;
@@ -213,15 +221,21 @@ namespace SerialHubUi
             chkBs08.SetBounds(178, 5, 76, 20);
             dataBar.Controls.Add(chkBs08);
 
+            chkHex = new CheckBox();
+            chkHex.Text = "HEX";
+            chkHex.SetBounds(250, 5, 56, 20);
+            chkHex.CheckedChanged += delegate { SetHexMode(chkHex.Checked); };
+            dataBar.Controls.Add(chkHex);
+
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(266, 7);
+            lblTap.Location = new Point(312, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
             var btnClear = MakeButton("清空", 456, 3, 56, 22);
-            btnClear.Click += delegate { if (screen != null) screen.Clear(); UpdateTermExtent(true); logChunks.Clear(); logBytes = 0; Action("清空数据", "屏幕与导出缓冲"); };
+            btnClear.Click += delegate { if (screen != null) screen.Clear(); if (txtHex != null) txtHex.Clear(); hexOffset = 0; hexLen = 0; UpdateTermExtent(true); logChunks.Clear(); logBytes = 0; Action("清空数据", "屏幕与导出缓冲"); };
             dataBar.Controls.Add(btnClear);
 
             btnExportLog = MakeButton("导出日志…", 518, 3, 92, 22);
@@ -291,6 +305,19 @@ namespace SerialHubUi
             termView.Cursor = Cursors.IBeam;
             termView.Click += delegate { if (txtSend != null) txtSend.Focus(); };
             termScrollPanel.Controls.Add(termView);
+
+            txtHex = new TextBox();
+            txtHex.Multiline = true;
+            txtHex.ReadOnly = true;
+            txtHex.WordWrap = false;
+            txtHex.ScrollBars = ScrollBars.Both;
+            txtHex.Dock = DockStyle.Fill;
+            txtHex.Visible = false;
+            txtHex.Font = new Font("Consolas", 9F);
+            txtHex.BackColor = Color.FromArgb(17, 22, 29);
+            txtHex.ForeColor = Color.FromArgb(201, 209, 217);
+            txtHex.BorderStyle = BorderStyle.None;
+            termScrollPanel.Controls.Add(txtHex);
 
             pageData.Controls.Add(termScrollPanel);
             pageData.Controls.Add(dataBar);
@@ -1102,7 +1129,8 @@ namespace SerialHubUi
                             {
                                 if (screen != null) screen.Clear();
                                 UpdateTermExtent(true);
-                                AppendData(Encoding.UTF8.GetBytes("[SerialHub] 已重新连接，屏幕从当前状态重新开始\r\n"));
+                                if (!hexMode)
+                                    AppendData(Encoding.UTF8.GetBytes("[SerialHub] 已重新连接，屏幕从当前状态重新开始\r\n"));
                             }
                         }));
                     }
@@ -1257,10 +1285,97 @@ namespace SerialHubUi
                 }
             }
             if (displayPaused) return;              // 暂停：只入缓冲，恢复显示时重建
+            if (hexMode) { AppendHex(b); return; }  // HEX 视图不经过终端渲染
             EnsureScreen();
             if (screen == null) return;
             screen.Feed(b);
             UpdateTermExtent(followBottom);
+        }
+
+        private void SetHexMode(bool on)
+        {
+            hexMode = on;
+            if (txtHex == null) return;
+            txtHex.Visible = on;
+            if (termView != null) termView.Visible = !on;
+            if (termScrollPanel != null) termScrollPanel.AutoScroll = !on;
+            if (txtFilter != null)
+            {
+                txtFilter.Enabled = !on;
+                if (on) txtFilter.Text = "";
+            }
+            if (on)
+            {
+                RebuildHex();
+            }
+            else
+            {
+                EnsureScreen();
+                if (screen != null)
+                {
+                    screen.Clear();
+                    foreach (var c in logChunks) screen.Feed(c.Data);
+                }
+                UpdateTermExtent(true);
+                UpdateMatchLabel();
+            }
+            Action(on ? "切换 HEX 显示" : "切换文本显示", "串口数据页签");
+        }
+
+        private void AppendHex(byte[] data, int start = 0)
+        {
+            if (txtHex == null || data == null) return;
+            for (int i = start; i < data.Length; i++)
+            {
+                hexBuf[hexLen++] = data[i];
+                if (hexLen == 16) EmitHexLine(16);
+            }
+        }
+
+        private void EmitHexLine(int count)
+        {
+            if (txtHex == null || count <= 0) return;
+            string line = HexDump.FormatLine(hexOffset, hexBuf, 0, count);
+            hexOffset += count; hexLen = 0;
+            txtHex.AppendText(line + "\r\n");
+            TrimHex();
+        }
+
+        private void FlushHex()
+        {
+            if (hexLen > 0) EmitHexLine(hexLen);
+        }
+
+        private void TrimHex()
+        {
+            if (txtHex.TextLength <= HexTextLimit) return;
+            string s = txtHex.Text;
+            int cut = Math.Min(s.Length - 1, 500000);
+            int nl = s.IndexOf('\n', cut);
+            if (nl < 0) nl = s.Length - 1;
+            txtHex.Text = s.Substring(nl + 1);
+            txtHex.SelectionStart = txtHex.TextLength;
+            txtHex.ScrollToCaret();
+        }
+
+        private void RebuildHex()
+        {
+            if (txtHex == null) return;
+            hexOffset = 0; hexLen = 0;
+            txtHex.Clear();
+            long total = 0;
+            foreach (var c in logChunks) total += c.Data.Length;
+            long skip = Math.Max(0, total - HexViewBytes);
+            foreach (var c in logChunks)
+            {
+                var d = c.Data;
+                if (skip >= d.Length) { skip -= d.Length; continue; }
+                int off = (int)skip; skip = 0;
+                AppendHex(d, off);
+            }
+            FlushHex();
+            txtHex.SelectionStart = txtHex.TextLength;
+            txtHex.ScrollToCaret();
         }
 
         private void ToggleDisplayPause()
@@ -1273,6 +1388,7 @@ namespace SerialHubUi
 
         private void ResumeDisplay()
         {
+            if (hexMode) { RebuildHex(); return; }
             EnsureScreen();
             if (screen == null) return;
             screen.Clear();
@@ -1284,6 +1400,13 @@ namespace SerialHubUi
         private void UpdateMatchLabel()
         {
             if (termView == null) return;
+            if (hexMode)
+            {
+                termView.Filter = "";
+                if (lblMatch != null) lblMatch.Text = "";
+                termView.Invalidate();
+                return;
+            }
             string f = txtFilter != null ? txtFilter.Text.Trim() : "";
             termView.Filter = f;
             int n = 0;

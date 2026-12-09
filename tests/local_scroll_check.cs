@@ -90,6 +90,14 @@ internal static class LocalScrollCheck
                 }
                 Console.WriteLine("PASS filter highlight: {0} highlighted pixels", yellow);
             }
+            var dump = HexDump.FormatLine(0x10, Encoding.ASCII.GetBytes("Hello, SerialHub!"), 0, 16);
+            if (!dump.StartsWith("00000010  48 65 6C 6C 6F 2C 20 53") || !dump.EndsWith("|Hello, SerialHub|"))
+            {
+                Console.Error.WriteLine("FAIL hex dump: " + dump);
+                return 1;
+            }
+            Console.WriteLine("PASS hex dump line: " + dump);
+
             view.Filter = "";
             view.Size = oldSize;
             return 0;

@@ -325,4 +325,28 @@ namespace SerialHubUi
             finally { brush.Dispose(); hi.Dispose(); }
         }
     }
+
+    /// <summary>Standard 16-byte hex dump line: offset, hex bytes, ASCII column.</summary>
+    internal static class HexDump
+    {
+        public static string FormatLine(long offset, byte[] data, int start, int count)
+        {
+            var sb = new StringBuilder(96);
+            sb.Append(offset.ToString("X8")).Append("  ");
+            for (int i = 0; i < 16; i++)
+            {
+                if (i < count) sb.Append(data[start + i].ToString("X2")).Append(' ');
+                else sb.Append("   ");
+                if (i == 7) sb.Append(' ');
+            }
+            sb.Append(" |");
+            for (int i = 0; i < count; i++)
+            {
+                byte b = data[start + i];
+                sb.Append(b >= 32 && b < 127 ? (char)b : '.');
+            }
+            sb.Append('|');
+            return sb.ToString();
+        }
+    }
 }
