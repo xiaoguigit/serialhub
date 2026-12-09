@@ -146,6 +146,49 @@ internal static class LocalScrollCheck
                 }
                 Console.WriteLine("PASS ansi colors: red span + bold blue, {0} red pixels", redPixels);
             }
+
+            // 对齐：整行单色 vs 每个字符换色，右边界不应漂移
+            var plainLine = new TermScreen(60, 2);
+            plainLine.Feed(Encoding.ASCII.GetBytes(new string('M', 40)));
+            var rainbow = new TermScreen(60, 2);
+            var rb = new StringBuilder();
+            string esc2 = "\u001b";
+            for (int i = 0; i < 40; i++) rb.Append(esc2).Append("[3").Append((i % 7) + 1).Append("mM");
+            rb.Append(esc2).Append("[0m");
+            rainbow.Feed(Encoding.ASCII.GetBytes(rb.ToString()));
+
+            Func<TermScreen, int> Width = s =>
+            {
+                using (var f2 = new Form())
+                using (var v2 = new TermView())
+                {
+                    f2.ClientSize = new Size(600, 80);
+                    v2.Dock = DockStyle.Fill;
+                    v2.Screen = s;
+                    f2.Controls.Add(v2);
+                    f2.Show(); Application.DoEvents();
+                    using (var b2 = new Bitmap(600, 80))
+                    {
+                        v2.DrawToBitmap(b2, new Rectangle(0, 0, 600, 80));
+                        int maxX = 0;
+                        for (int y = 0; y < b2.Height; y++)
+                            for (int x = 0; x < b2.Width; x++)
+                            {
+                                Color c = b2.GetPixel(x, y);
+                                if (c.R + c.G + c.B > 90) maxX = Math.Max(maxX, x);
+                            }
+                        f2.Close();
+                        return maxX;
+                    }
+                }
+            };
+            int wPlain = Width(plainLine), wRainbow = Width(rainbow);
+            if (Math.Abs(wPlain - wRainbow) > 12)
+            {
+                Console.Error.WriteLine("FAIL ansi alignment: plain={0} colored={1}", wPlain, wRainbow);
+                return 1;
+            }
+            Console.WriteLine("PASS ansi alignment: plain width {0}, per-char colored width {1}", wPlain, wRainbow);
             view.Screen = screen;
             view.Size = oldSize;
 

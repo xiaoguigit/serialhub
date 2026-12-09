@@ -492,10 +492,11 @@ namespace SerialHubUi
             var hi = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(95, 255, 214, 0));
             var brushes = new Dictionary<int, System.Drawing.SolidBrush>();
             var underline = new System.Drawing.Pen(ForeColor);
+            var typo = System.Drawing.StringFormat.GenericTypographic;
             try
             {
                 float lineH = font.GetHeight(e.Graphics);
-                float cw = e.Graphics.MeasureString("MMMMMMMMMM", font).Width / 10f;
+                float cw = e.Graphics.MeasureString("MMMMMMMMMM", font, new System.Drawing.PointF(0, 0), typo).Width / 10f;
                 int first = Math.Max(0, (int)(e.ClipRectangle.Top / lineH));
                 int last = Math.Min(Screen.TotalLines, (int)(e.ClipRectangle.Bottom / lineH) + 1);
                 string filter = (Filter ?? "").Trim();
@@ -559,7 +560,7 @@ namespace SerialHubUi
                             brushes[key] = brush;
                         }
                         e.Graphics.DrawString(text, isBold ? GetBold(font) : font, brush,
-                            2f + start * cw, 2f + y * lineH);
+                            2f + start * cw, 2f + y * lineH, typo);
 
                         if (isUnderline)
                         {
@@ -575,6 +576,7 @@ namespace SerialHubUi
                 foreach (var b in brushes.Values) b.Dispose();
                 hi.Dispose();
                 underline.Dispose();
+                typo.Dispose();
             }
         }
 
