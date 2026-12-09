@@ -253,19 +253,30 @@ body.embed body, body.embed { background: #0d1117; }
 (function(){
   // ------------------------------------------------------------ themes
   var THEMES = {
-    github:  {bg:'#0d1117',panel:'#161b22',panel2:'#1c232c',line:'#2a323d',fg:'#e6edf3',dim:'#8b949e',rx:'#58a6ff',tx:'#d29922',ok:'#3fb950',bad:'#f85149',accent:'#388bfd'},
-    solarized:{bg:'#002b36',panel:'#073642',panel2:'#0a4552',line:'#12505f',fg:'#eee8d5',dim:'#93a1a1',rx:'#268bd2',tx:'#b58900',ok:'#859900',bad:'#dc322f',accent:'#2aa198'},
-    'solarized-light':{bg:'#fdf6e3',panel:'#eee8d5',panel2:'#e6dfc8',line:'#d3cbb0',fg:'#073642',dim:'#586e75',rx:'#1d6fa5',tx:'#95670a',ok:'#5c7a00',bad:'#b3261e',accent:'#1d6fa5'},
-    dracula: {bg:'#21222c',panel:'#282a36',panel2:'#343746',line:'#44475a',fg:'#f8f8f2',dim:'#a4a9c0',rx:'#8be9fd',tx:'#ffb86c',ok:'#50fa7b',bad:'#ff5555',accent:'#bd93f9'},
-    nord:    {bg:'#242933',panel:'#2e3440',panel2:'#3b4252',line:'#4c566a',fg:'#eceff4',dim:'#a3aebf',rx:'#88c0d0',tx:'#ebcb8b',ok:'#a3be8c',bad:'#bf616a',accent:'#81a1c1'},
-    gruvbox: {bg:'#1d2021',panel:'#282828',panel2:'#32302f',line:'#504945',fg:'#ebdbb2',dim:'#a89984',rx:'#83a598',tx:'#fabd2f',ok:'#b8bb26',bad:'#fb4934',accent:'#d3869b'},
-    tango:   {bg:'#111111',panel:'#1f1f1f',panel2:'#2b2b2b',line:'#3f3f3f',fg:'#eeeeec',dim:'#a5a5a5',rx:'#729fcf',tx:'#e9b96e',ok:'#8ae234',bad:'#ef2929',accent:'#729fcf'},
-    monokai: {bg:'#1e1f1c',panel:'#272822',panel2:'#31322b',line:'#49483e',fg:'#f8f8f2',dim:'#a6a68f',rx:'#66d9ef',tx:'#e6db74',ok:'#a6e22e',bad:'#f92672',accent:'#ae81ff'},
-    contrast:{bg:'#000000',panel:'#000000',panel2:'#101010',line:'#5a5a5a',fg:'#ffffff',dim:'#c8c8c8',rx:'#00d4ff',tx:'#ffd400',ok:'#00ff6a',bad:'#ff3b3b',accent:'#00a2ff'}
+    github:  {bg:'#0d1117',panel:'#161b22',panel2:'#1c232c',line:'#2a323d',fg:'#e6edf3',dim:'#8b949e',rx:'#58a6ff',tx:'#d29922',ok:'#3fb950',bad:'#f85149',accent:'#388bfd',
+      ansi:['#484f58','#ff7b72','#3fb950','#d29922','#58a6ff','#bc8cff','#39c5cf','#b1bac4','#6e7681','#ffa198','#56d364','#e3b341','#79c0ff','#d2a8ff','#56d4dd','#f0f6fc']},
+    solarized:{bg:'#002b36',panel:'#073642',panel2:'#0a4552',line:'#12505f',fg:'#eee8d5',dim:'#93a1a1',rx:'#268bd2',tx:'#b58900',ok:'#859900',bad:'#dc322f',accent:'#2aa198',
+      ansi:['#073642','#dc322f','#859900','#b58900','#268bd2','#d33682','#2aa198','#eee8d5','#002b36','#cb4b16','#586e75','#657b83','#839496','#6c71c4','#93a1a1','#fdf6e3']},
+    'solarized-light':{bg:'#fdf6e3',panel:'#eee8d5',panel2:'#e6dfc8',line:'#d3cbb0',fg:'#073642',dim:'#586e75',rx:'#1d6fa5',tx:'#95670a',ok:'#5c7a00',bad:'#b3261e',accent:'#1d6fa5',
+      ansi:['#073642','#dc322f','#859900','#b58900','#268bd2','#d33682','#2aa198','#93a1a1','#002b36','#cb4b16','#586e75','#657b83','#839496','#6c71c4','#93a1a1','#eee8d5']},
+    dracula: {bg:'#21222c',panel:'#282a36',panel2:'#343746',line:'#44475a',fg:'#f8f8f2',dim:'#a4a9c0',rx:'#8be9fd',tx:'#ffb86c',ok:'#50fa7b',bad:'#ff5555',accent:'#bd93f9',
+      ansi:['#21222c','#ff5555','#50fa7b','#f1fa8c','#bd93f9','#ff79c6','#8be9fd','#f8f8f2','#6272a4','#ff6e6e','#69ff94','#ffffa5','#d6acff','#ff92df','#a4ffff','#ffffff']},
+    nord:    {bg:'#242933',panel:'#2e3440',panel2:'#3b4252',line:'#4c566a',fg:'#eceff4',dim:'#a3aebf',rx:'#88c0d0',tx:'#ebcb8b',ok:'#a3be8c',bad:'#bf616a',accent:'#81a1c1',
+      ansi:['#3b4252','#bf616a','#a3be8c','#ebcb8b','#81a1c1','#b48ead','#88c0d0','#e5e9f0','#4c566a','#bf616a','#a3be8c','#ebcb8b','#81a1c1','#b48ead','#8fbcbb','#eceff4']},
+    gruvbox: {bg:'#1d2021',panel:'#282828',panel2:'#32302f',line:'#504945',fg:'#ebdbb2',dim:'#a89984',rx:'#83a598',tx:'#fabd2f',ok:'#b8bb26',bad:'#fb4934',accent:'#d3869b',
+      ansi:['#282828','#cc241d','#98971a','#d79921','#458588','#b16286','#689d6a','#a89984','#928374','#fb4934','#b8bb26','#fabd2f','#83a598','#d3869b','#8ec07c','#ebdbb2']},
+    tango:   {bg:'#111111',panel:'#1f1f1f',panel2:'#2b2b2b',line:'#3f3f3f',fg:'#eeeeec',dim:'#a5a5a5',rx:'#729fcf',tx:'#e9b96e',ok:'#8ae234',bad:'#ef2929',accent:'#729fcf',
+      ansi:['#2e3436','#cc0000','#4e9a06','#c4a000','#3465a4','#75507b','#06989a','#d3d7cf','#555753','#ef2929','#8ae234','#fce94f','#729fcf','#ad7fa8','#34e2e2','#eeeeec']},
+    monokai: {bg:'#1e1f1c',panel:'#272822',panel2:'#31322b',line:'#49483e',fg:'#f8f8f2',dim:'#a6a68f',rx:'#66d9ef',tx:'#e6db74',ok:'#a6e22e',bad:'#f92672',accent:'#ae81ff',
+      ansi:['#272822','#f92672','#a6e22e','#f4bf75','#66d9ef','#ae81ff','#a1efe4','#f8f8f2','#75715e','#f92672','#a6e22e','#f4bf75','#66d9ef','#ae81ff','#a1efe4','#f9f8f5']},
+    contrast:{bg:'#000000',panel:'#000000',panel2:'#101010',line:'#5a5a5a',fg:'#ffffff',dim:'#c8c8c8',rx:'#00d4ff',tx:'#ffd400',ok:'#00ff6a',bad:'#ff3b3b',accent:'#00a2ff',
+      ansi:['#000000','#ff3b3b','#00ff6a','#ffd400','#00a2ff','#ff5cf0','#00d4ff','#ffffff','#808080','#ff6b6b','#66ff9c','#ffe066','#66c2ff','#ff8cf5','#66e3ff','#ffffff']}
   };
   function applyTheme(name){
     var t = THEMES[name] || THEMES.github;
-    for (var k in t) document.documentElement.style.setProperty('--' + k, t[k]);
+    for (var k in t) if (k !== 'ansi') document.documentElement.style.setProperty('--' + k, t[k]);
+    var pal = t.ansi || THEMES.github.ansi;
+    for (var i = 0; i < 16; i++) document.documentElement.style.setProperty('--a' + i, pal[i]);
     localStorage.setItem('sh.theme', name);
     document.getElementById('theme').value = name;
   }
@@ -385,10 +396,9 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
   }
 
   // ------------------------------------------------------------ terminal emulator (VT100 subset)
-  var ANSI16 = ['#000000','#cd0000','#00cd00','#cdcd00','#0000ee','#cd00cd','#00cdcd','#e5e5e5',
-                '#7f7f7f','#ff0000','#00ff00','#ffff00','#5c5cff','#ff00ff','#00ffff','#ffffff'];
+  function ansi16(i){ return 'var(--a' + i + ')'; }
   function ansi256(i){
-    if (i < 16) return ANSI16[i] || '#ffffff';
+    if (i < 16) return ansi16(i);
     if (i >= 232){ var v = 8 + (i - 232) * 10; return 'rgb(' + v + ',' + v + ',' + v + ')'; }
     var n = i - 16, r = Math.floor(n / 36), g = Math.floor((n % 36) / 6), b = n % 6;
     function c(x){ return x === 0 ? 0 : 55 + x * 40; }
@@ -495,10 +505,10 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
       else if (n === 22){ this.bold = false; this.dim = false; }
       else if (n === 24) this.underline = false;
       else if (n === 27) this.inverse = false;
-      else if (n >= 30 && n <= 37) this.fg = ANSI16[n - 30];
-      else if (n >= 90 && n <= 97) this.fg = ANSI16[n - 90 + 8];
-      else if (n >= 40 && n <= 47) this.bg = ANSI16[n - 40];
-      else if (n >= 100 && n <= 107) this.bg = ANSI16[n - 100 + 8];
+      else if (n >= 30 && n <= 37) this.fg = ansi16(n - 30);
+      else if (n >= 90 && n <= 97) this.fg = ansi16(n - 90 + 8);
+      else if (n >= 40 && n <= 47) this.bg = ansi16(n - 40);
+      else if (n >= 100 && n <= 107) this.bg = ansi16(n - 100 + 8);
       else if (n === 39) this.fg = null;
       else if (n === 49) this.bg = null;
       else if (n === 38 || n === 48){

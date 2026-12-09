@@ -425,6 +425,25 @@ try {
     if ($c.blue -notmatch 'font-weight') { throw "ANSI bold not rendered: $color" }
     Write-Host "  [PASS] ANSI colors render in terminal view ($($c.spans) styled span(s))"
 
+    $theme = Invoke-Cdp @"
+(function(){
+  function red(){
+    var p=document.getElementById('termPre'), s=p.querySelectorAll('span[style]');
+    for (var i=0;i<s.length;i++) if (s[i].textContent.indexOf('RED-DIR')>=0) return getComputedStyle(s[i]).color;
+    return '';
+  }
+  var before=red();
+  var sel=document.getElementById('theme');
+  sel.value='dracula'; sel.onchange();
+  var after=red();
+  sel.value='github'; sel.onchange();
+  return JSON.stringify({before:before,after:after});
+})()
+"@
+    $th = $theme | ConvertFrom-Json
+    if (-not $th.before -or $th.before -eq $th.after) { throw "ANSI palette does not follow theme: $theme" }
+    Write-Host "  [PASS] ANSI palette follows theme ($($th.before) -> $($th.after))"
+
     $null = Invoke-Cdp "(function(){document.getElementById('enc').value='ascii';document.getElementById('crlf').checked=true;document.getElementById('sendbox').value='';return true;})()"
     Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }

@@ -70,7 +70,7 @@ namespace SerialHubUi
         private readonly StringBuilder csi = new StringBuilder();
         private int sx, sy;
 
-        private static readonly System.Drawing.Color[] AnsiPalette = new System.Drawing.Color[]
+        public static readonly System.Drawing.Color[] DefaultAnsiPalette = new System.Drawing.Color[]
         {
             System.Drawing.Color.FromArgb(0x00,0x00,0x00), System.Drawing.Color.FromArgb(0xCD,0x00,0x00),
             System.Drawing.Color.FromArgb(0x00,0xCD,0x00), System.Drawing.Color.FromArgb(0xCD,0xCD,0x00),
@@ -82,9 +82,25 @@ namespace SerialHubUi
             System.Drawing.Color.FromArgb(0x00,0xFF,0xFF), System.Drawing.Color.FromArgb(0xFF,0xFF,0xFF)
         };
 
+        private static System.Drawing.Color[] ansiPalette = (System.Drawing.Color[])DefaultAnsiPalette.Clone();
+
+        /// <summary>Replaces the 16 ANSI colors used by the panel terminal (null/invalid entries keep defaults).</summary>
+        public static void SetAnsiPalette(System.Drawing.Color[] p)
+        {
+            if (p == null || p.Length < 16) return;
+            ansiPalette = (System.Drawing.Color[])p.Clone();
+        }
+
+        private static System.Drawing.Color AnsiColor(int i)
+        {
+            if (i < 0) i = 0;
+            if (i >= ansiPalette.Length) i = ansiPalette.Length - 1;
+            return ansiPalette[i];
+        }
+
         private static System.Drawing.Color Ansi256(int i)
         {
-            if (i < 16) return AnsiPalette[i < 0 ? 0 : i];
+            if (i < 16) return AnsiColor(i < 0 ? 0 : i);
             if (i >= 232)
             {
                 int v = 8 + (i - 232) * 10;
@@ -231,10 +247,10 @@ namespace SerialHubUi
                 else if (n == 22) { bold = false; dim = false; }
                 else if (n == 24) underline = false;
                 else if (n == 27) inverse = false;
-                else if (n >= 30 && n <= 37) fg = AnsiPalette[n - 30];
-                else if (n >= 90 && n <= 97) fg = AnsiPalette[n - 90 + 8];
-                else if (n >= 40 && n <= 47) bg = AnsiPalette[n - 40];
-                else if (n >= 100 && n <= 107) bg = AnsiPalette[n - 100 + 8];
+                else if (n >= 30 && n <= 37) fg = AnsiColor(n - 30);
+                else if (n >= 90 && n <= 97) fg = AnsiColor(n - 90 + 8);
+                else if (n >= 40 && n <= 47) bg = AnsiColor(n - 40);
+                else if (n >= 100 && n <= 107) bg = AnsiColor(n - 100 + 8);
                 else if (n == 39) fg = null;
                 else if (n == 49) bg = null;
                 else if (n == 38 || n == 48)

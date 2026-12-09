@@ -78,6 +78,7 @@ namespace SerialHubUi
         public MainForm()
         {
             profiles = ProfileStore.Load();
+            ApplyAnsiPalette();
 
             Text = "SerialHub 多串口代理 v" + Paths.Version + (Paths.Build.Length > 0 ? "  ·  build " + Paths.Build : "");
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -105,6 +106,20 @@ namespace SerialHubUi
             timer.Interval = 1000;
             timer.Tick += delegate { OnTick(); };
             timer.Start();
+        }
+
+        private static void ApplyAnsiPalette()
+        {
+            var pal = new Color[16];
+            for (int i = 0; i < 16; i++)
+            {
+                string h = HubConfig.AnsiHex[i];
+                if (string.IsNullOrEmpty(h)) h = HubConfig.DefaultAnsiHex[i];
+                HubConfig.AnsiHex[i] = h;              // 空值填默认，保存时落盘便于用户编辑
+                try { pal[i] = Color.FromArgb(Convert.ToInt32(h, 16)); }
+                catch { pal[i] = TermScreen.DefaultAnsiPalette[i]; }
+            }
+            TermScreen.SetAnsiPalette(pal);
         }
 
         // ---------------------------------------------------------------- ui

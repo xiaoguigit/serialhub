@@ -59,6 +59,13 @@ namespace SerialHubUi
     {
         public static string Token = "";
         public static int LastTab = 0;
+        /// <summary>ANSI 调色板 ansi0..ansi15，RRGGBB；空串表示用默认值。</summary>
+        public static readonly string[] AnsiHex = new string[16];
+        public static readonly string[] DefaultAnsiHex = new string[]
+        {
+            "000000","CD0000","00CD00","CDCD00","0000EE","CD00CD","00CDCD","E5E5E5",
+            "7F7F7F","FF0000","00FF00","FFFF00","5C5CFF","FF00FF","00FFFF","FFFFFF"
+        };
     }
 
     /// <summary>One serial port = one profile (own TCP port and web port).</summary>
@@ -167,6 +174,16 @@ namespace SerialHubUi
                 {
                     int v;
                     if (int.TryParse(lt, out v)) HubConfig.LastTab = v;
+                }
+            }
+            if (values.ContainsKey("colors"))
+            {
+                var c = values["colors"];
+                for (int i = 0; i < 16; i++)
+                {
+                    string v;
+                    if (c.TryGetValue("ansi" + i, out v) && v.Length >= 6)
+                        HubConfig.AnsiHex[i] = v.TrimStart('#');
                 }
             }
             if (list.Count == 0)
@@ -281,6 +298,15 @@ namespace SerialHubUi
             sb.AppendLine("# optional access token for all web monitors (/api/* and pages)");
             sb.AppendLine("token=" + HubConfig.Token);
             sb.AppendLine("last_tab=" + HubConfig.LastTab);
+            sb.AppendLine();
+            sb.AppendLine("[colors]");
+            sb.AppendLine("# ANSI palette: ansi0-7 normal, ansi8-15 bright, RRGGBB. Empty = built-in default.");
+            for (int i = 0; i < 16; i++)
+            {
+                string v = HubConfig.AnsiHex[i];
+                if (string.IsNullOrEmpty(v)) v = HubConfig.DefaultAnsiHex[i];
+                sb.AppendLine("ansi" + i + "=" + v);
+            }
             sb.AppendLine();
             foreach (var p in profiles)
             {

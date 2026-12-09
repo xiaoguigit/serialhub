@@ -53,7 +53,7 @@ ANSI_RE = re.compile(
     rb"|\x1b[@-_]"
 )
 
-VERSION = "1.1.21"   # stamped from VERSION by release.ps1
+VERSION = "1.1.22"   # stamped from VERSION by release.ps1
 
 PROTOCOL_VERSION = "2024-11-05"
 

@@ -3,6 +3,15 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`。
 发布时由 `release.ps1` 自动读取 `VERSION` 并写入程序集、安装包与文件名。
 
+## 1.1.22 — 2026-12-09
+
+### 新增
+
+- Web 每个主题自带一套 ANSI 调色板（16 色），右上角切换主题即切换终端配色；
+  也可编辑 `web\index.html` 中 `THEMES[主题].ansi` 自定义
+- 面板 ANSI 调色板可通过 `etc\serialhub.ini` 的 `[colors]` 配置 `ansi0..ansi15=RRGGBB`；
+  保存配置时会自动把默认值写入，便于直接修改
+
 ## 1.1.21 — 2026-12-09
 
 ### 修复
