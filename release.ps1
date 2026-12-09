@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     Build the portable (green) package:  dist\SerialHub-<version>-portable.zip
     The zip contains a self-contained folder; unzip anywhere and run SerialHub.exe.
@@ -118,6 +118,17 @@ if ($iscc -and (Test-Path $iss)) {
     Write-Host ("installer: $setup  ({0:N0} KB)" -f ((Get-Item $setup).Length / 1KB)) -ForegroundColor Green
 }
 else { Write-Host 'Inno Setup not found - installer skipped (portable zip is enough)' -ForegroundColor DarkYellow }
+
+# --- copy release artifacts to the team share (best effort) ---
+$share = '\\172.16.0.22\yf-嵌入式组\02.Software\SerialHub'
+if (Test-Path -LiteralPath $share) {
+    $setup = Join-Path $dist "SerialHub-Setup-$Version.exe"
+    foreach ($f in @($setup, $zip, (Join-Path $Root 'RELEASE_NOTES.md'), (Join-Path $Root 'CHANGELOG.md'))) {
+        if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $share -Force }
+    }
+    Write-Host "copied to $share" -ForegroundColor Green
+}
+else { Write-Host "share not reachable, skipped: $share" -ForegroundColor DarkYellow }
 
 # bring the proxy back if it was running before the build
 if ($wasRunning) {

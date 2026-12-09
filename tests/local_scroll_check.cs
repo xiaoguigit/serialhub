@@ -98,6 +98,20 @@ internal static class LocalScrollCheck
             }
             Console.WriteLine("PASS hex dump line: " + dump);
 
+            byte[] parsed;
+            if (!HexDump.TryParse("0xAA, 0x55 01", out parsed) || parsed.Length != 3 ||
+                parsed[0] != 0xAA || parsed[1] != 0x55 || parsed[2] != 0x01)
+            {
+                Console.Error.WriteLine("FAIL hex parse: 0xAA,0x55,01");
+                return 1;
+            }
+            if (HexDump.TryParse("AA 5", out parsed) || HexDump.TryParse("GG", out parsed))
+            {
+                Console.Error.WriteLine("FAIL hex parse accepted invalid input");
+                return 1;
+            }
+            Console.WriteLine("PASS hex input parsing (0x/逗号/空格, 拒绝非法输入)");
+
             view.Filter = "";
             view.Size = oldSize;
             return 0;

@@ -742,10 +742,17 @@ namespace SerialWeb
 
         private static byte[] FromHex(string s)
         {
-            StringBuilder clean = new StringBuilder();
-            foreach (char ch in s)
+            if (string.IsNullOrEmpty(s)) return new byte[0];
+            s = s.Replace("0x", " ").Replace("0X", " ");
+            var clean = new StringBuilder();
+            foreach (string token in s.Split(new char[] { ' ', ',', '\t', '\r', '\n', ';', ':', '-' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (Uri.IsHexDigit(ch)) clean.Append(ch);
+                var part = new StringBuilder();
+                foreach (char ch in token)
+                    if (Uri.IsHexDigit(ch)) part.Append(ch);
+                if (part.Length == 0) continue;
+                if ((part.Length & 1) != 0) clean.Append('0');   // "A" -> "0A"
+                clean.Append(part);
             }
             string hex = clean.ToString();
             if (hex.Length % 2 != 0) hex = hex.Substring(0, hex.Length - 1);

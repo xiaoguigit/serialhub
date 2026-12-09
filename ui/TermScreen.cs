@@ -329,6 +329,27 @@ namespace SerialHubUi
     /// <summary>Standard 16-byte hex dump line: offset, hex bytes, ASCII column.</summary>
     internal static class HexDump
     {
+        /// <summary>Accepts "AA 55 01", "AA5501", "0xAA,0x55" etc.</summary>
+        public static bool TryParse(string text, out byte[] bytes)
+        {
+            bytes = null;
+            if (string.IsNullOrEmpty(text)) return false;
+            string s = text.Replace("0x", " ").Replace("0X", " ");
+            var hex = new StringBuilder();
+            foreach (char c in s)
+            {
+                if (Uri.IsHexDigit(c)) hex.Append(c);
+                else if (char.IsWhiteSpace(c) || c == ',' || c == '-' || c == ':' || c == ';' || c == '|') continue;
+                else return false;
+            }
+            if (hex.Length == 0 || (hex.Length & 1) != 0) return false;
+            var result = new byte[hex.Length / 2];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = Convert.ToByte(hex.ToString(i * 2, 2), 16);
+            bytes = result;
+            return true;
+        }
+
         public static string FormatLine(long offset, byte[] data, int start, int count)
         {
             var sb = new StringBuilder(96);

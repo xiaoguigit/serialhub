@@ -43,6 +43,7 @@ namespace SerialHubUi
         private Label lblMatch;
         private bool displayPaused;
         private CheckBox chkHex;
+        private CheckBox chkSendHex;
         private TextBox txtHex;
         private bool hexMode;
         private long hexOffset;
@@ -223,14 +224,14 @@ namespace SerialHubUi
 
             chkHex = new CheckBox();
             chkHex.Text = "HEX";
-            chkHex.SetBounds(250, 5, 56, 20);
+            chkHex.SetBounds(248, 4, 68, 22);
             chkHex.CheckedChanged += delegate { SetHexMode(chkHex.Checked); };
             dataBar.Controls.Add(chkHex);
 
             lblTap = new Label();
             lblTap.Text = "未连接";
             lblTap.AutoSize = true;
-            lblTap.Location = new Point(312, 7);
+            lblTap.Location = new Point(322, 7);
             lblTap.ForeColor = Color.FromArgb(150, 156, 166);
             dataBar.Controls.Add(lblTap);
 
@@ -279,6 +280,21 @@ namespace SerialHubUi
                 qx += 52;
             }
 
+            var sendLeft = new Panel();
+            sendLeft.Dock = DockStyle.Left;
+            sendLeft.Width = 64;
+            chkSendHex = new CheckBox();
+            chkSendHex.Text = "HEX";
+            chkSendHex.SetBounds(4, 9, 56, 20);
+            chkSendHex.CheckedChanged += delegate
+            {
+                if (txtSend == null) return;
+                txtSend.Clear();
+                txtSend.BackColor = chkSendHex.Checked ? Color.FromArgb(255, 248, 225) : Color.FromArgb(232, 245, 233);
+                SetTapLabel(chkSendHex.Checked ? "HEX 发送：输入如 AA 55 0D，按 Enter 发送" : "文本发送模式", tapRun);
+            };
+            sendLeft.Controls.Add(chkSendHex);
+
             txtSend = new TextBox();
             txtSend.Dock = DockStyle.Fill;
             txtSend.Font = new Font("Consolas", 9F);
@@ -291,6 +307,7 @@ namespace SerialHubUi
             txtSend.KeyPress += TxtSend_KeyPress;
             sendBar.Controls.Add(txtSend);
             sendBar.Controls.Add(sendRight);
+            sendBar.Controls.Add(sendLeft);
 
             termScrollPanel = new Panel();
             termScrollPanel.Dock = DockStyle.Fill;
@@ -1446,6 +1463,27 @@ namespace SerialHubUi
 
         private void TxtSend_KeyDown(object sender, KeyEventArgs e)
         {
+            if (chkSendHex != null && chkSendHex.Checked)
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    if (e.Shift || e.Control) return;          // 允许换行/其他组合
+                    byte[] parsed;
+                    if (HexDump.TryParse(txtSend.Text, out parsed) && parsed.Length > 0)
+                    {
+                        TapWrite(parsed);
+                        txtSend.Clear();
+                    }
+                    else
+                    {
+                        SetTapLabel("HEX 格式无效，示例：AA 55 01 或 0xAA,0x55", false);
+                    }
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                }
+                return;                                        // HEX 模式下其余按键正常编辑文本
+            }
+
             byte[] data = null;
             if (e.Control && e.KeyCode >= Keys.A && e.KeyCode <= Keys.Z)
                 data = new byte[] { (byte)(e.KeyCode - Keys.A + 1) };
@@ -1478,6 +1516,7 @@ namespace SerialHubUi
 
         private void TxtSend_KeyPress(object sender, KeyPressEventArgs e)
         {
+            if (chkSendHex != null && chkSendHex.Checked) return;   // HEX 模式：先编辑，Enter 再发送
             if (e.KeyChar < 32) { e.Handled = true; return; }
             TapWrite(Encoding.UTF8.GetBytes(e.KeyChar.ToString()));
             txtSend.Clear();

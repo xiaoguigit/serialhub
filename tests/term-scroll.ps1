@@ -73,6 +73,21 @@ function Invoke-CdpMethod([string]$Method, $Params) {
     return $resp
 }
 
+function Read-WriterBytes([int]$TimeoutMs = 3000) {
+    $stream = $writer.GetStream()
+    $end = (Get-Date).AddMilliseconds($TimeoutMs)
+    $bytes = New-Object Collections.Generic.List[byte]
+    do {
+        while ($stream.DataAvailable) {
+            $b = $stream.ReadByte()
+            if ($b -ge 0) { $bytes.Add([byte]$b) }
+        }
+        if ($bytes.Count -gt 0) { Start-Sleep -Milliseconds 100; if (-not $stream.DataAvailable) { break } }
+        Start-Sleep -Milliseconds 20
+    } while ((Get-Date) -lt $end)
+    return $bytes.ToArray()
+}
+
 function Read-Writer([int]$TimeoutMs = 3000) {
     $stream = $writer.GetStream()
     $end = (Get-Date).AddMilliseconds($TimeoutMs)
@@ -369,6 +384,23 @@ try {
     $idle = Invoke-Cdp "document.getElementById('idle').textContent"
     if (-not $idle) { throw 'idle indicator missing' }
     Write-Host "  [PASS] idle indicator shows '$idle'"
+
+    $null = Read-WriterBytes 200
+    $null = Invoke-Cdp @"
+(function(){
+  document.getElementById('enc').value='hex';
+  document.getElementById('crlf').checked=false;
+  document.getElementById('sendbox').value='0xAA, 0x55 01';
+  document.getElementById('send').click();
+  return true;
+})()
+"@
+    Start-Sleep -Milliseconds 700
+    $sentHex = Read-WriterBytes 2500
+    $got = ($sentHex | ForEach-Object { $_.ToString('X2') }) -join ' '
+    if ($got -ne 'AA 55 01') { throw "web hex send mismatch: '$got'" }
+    Write-Host '  [PASS] web HEX send accepts 0x/commas and sends AA 55 01'
+    $null = Invoke-Cdp "(function(){document.getElementById('enc').value='ascii';document.getElementById('crlf').checked=true;document.getElementById('sendbox').value='';return true;})()"
     Write-Host 'TERM SCROLL/CLIPBOARD TEST: OK' -ForegroundColor Green
 }
 finally {
