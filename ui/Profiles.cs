@@ -387,6 +387,7 @@ namespace SerialHubUi
     {
         public static void WritePortsJson(List<Profile> profiles, string path, string version)
         {
+            var listening = ListeningPorts();
             var sb = new StringBuilder();
             sb.Append("{\"version\":\"").Append(Escape(version)).Append("\",\"updated\":\"")
               .Append(DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"))
@@ -401,7 +402,7 @@ namespace SerialHubUi
                   .Append("\",\"serial\":\"").Append(Escape(p.Desc))
                   .Append("\",\"tcp\":").Append(p.TcpPort)
                   .Append(",\"web\":").Append(p.EnableWeb ? p.WebPort : 0)
-                  .Append(",\"running\":").Append(IsListening(p.TcpPort) ? "true" : "false")
+                  .Append(",\"running\":").Append(listening.Contains(p.TcpPort) ? "true" : "false")
                   .Append('}');
             }
             sb.Append("]}");
@@ -421,13 +422,20 @@ namespace SerialHubUi
 
         public static bool IsListening(int port)
         {
+            return ListeningPorts().Contains(port);
+        }
+
+        /// <summary>Snapshot of all TCP listening ports (one expensive call instead of one per profile).</summary>
+        public static HashSet<int> ListeningPorts()
+        {
+            var set = new HashSet<int>();
             try
             {
                 foreach (var ep in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
-                    if (ep.Port == port) return true;
+                    set.Add(ep.Port);
             }
             catch { }
-            return false;
+            return set;
         }
     }
 
@@ -449,7 +457,7 @@ namespace SerialHubUi
             }
         }
 
-        public static ProfileRunner Start(Profile p, string webRoot, string logDir)
+        public static ProfileRunner Start(Profile p, string webRoot, string logDir, bool waitReady = true)
         {
             if (!File.Exists(Paths.HubExe)) throw new IOException("missing " + Paths.HubExe);
             var r = new ProfileRunner();
@@ -489,8 +497,8 @@ namespace SerialHubUi
             r.Hub.Start();
             r.Hub.BeginOutputReadLine();
             r.Hub.BeginErrorReadLine();
-            Thread.Sleep(700);
-            if (r.Hub.HasExited) throw new IOException("hub4com 退出（端口可能被占用）");
+            if (waitReady) Thread.Sleep(700);
+            if (waitReady && r.Hub.HasExited) throw new IOException("hub4com 退出（端口可能被占用）");
 
             if (p.EnableWeb && File.Exists(Paths.WebExe))
             {
@@ -529,10 +537,26 @@ namespace SerialHubUi
             return r;
         }
 
-        public void Stop()
+        public void Stop(bool wait = true)
         {
-            try { if (Web != null && !Web.HasExited) { Web.Kill(); Web.WaitForExit(1500); } } catch { }
-            try { if (Hub != null && !Hub.HasExited) { Hub.Kill(); Hub.WaitForExit(1500); } } catch { }
+            try
+            {
+                if (Web != null && !Web.HasExited)
+                {
+                    Web.Kill();
+                    if (wait) Web.WaitForExit(1500);
+                }
+            }
+            catch { }
+            try
+            {
+                if (Hub != null && !Hub.HasExited)
+                {
+                    Hub.Kill();
+                    if (wait) Hub.WaitForExit(1500);
+                }
+            }
+            catch { }
         }
     }
 }

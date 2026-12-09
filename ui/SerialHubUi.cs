@@ -427,17 +427,19 @@ namespace SerialHubUi
 
         private void RefreshList(int select)
         {
+            var presentPorts = DetectedPorts();
+            var listening = HubFiles.ListeningPorts();
             list.BeginUpdate();
             list.Items.Clear();
             foreach (var p in profiles)
             {
                 var it = new ListViewItem(p.Name);
-                bool present = p.Port.Length > 0 && Array.IndexOf(DetectedPorts(), p.Port) >= 0;
+                bool present = p.Port.Length > 0 && Array.IndexOf(presentPorts, p.Port) >= 0;
                 it.SubItems.Add(p.Port.Length == 0 ? "(未选择)" : (present ? p.Port : p.Port + "  ⚠"));
                 it.SubItems.Add(p.Baud.ToString());
                 it.SubItems.Add(p.TcpPort.ToString());
                 it.SubItems.Add(p.EnableWeb ? p.WebPort.ToString() : "-");
-                it.SubItems.Add(StatusOf(p));
+                it.SubItems.Add(StatusOf(p, listening));
                 list.Items.Add(it);
             }
             list.EndUpdate();
@@ -449,11 +451,11 @@ namespace SerialHubUi
             }
         }
 
-        private string StatusOf(Profile p)
+        private string StatusOf(Profile p, HashSet<int> listening)
         {
             ProfileRunner r;
             if (!runners.TryGetValue(p.Section, out r) || r == null)
-                return IsListening(p.TcpPort) ? "运行中（外部启动）" : "未运行";
+                return (listening != null && listening.Contains(p.TcpPort)) ? "运行中（外部启动）" : "未运行";
             if (!r.IsRunning) return "已停止";
             string s = "运行中 · PID " + r.Hub.Id;
             if (r.Web != null && !r.Web.HasExited) s += " · web " + p.WebPort;
@@ -868,9 +870,11 @@ namespace SerialHubUi
             RefreshCurrent();
         }
 
-        private void Start(Profile p) { Start(p, false); }
+        private void Start(Profile p) { Start(p, false, true); }
 
-        private void Start(Profile p, bool automaticRestart)
+        private void Start(Profile p, bool automaticRestart) { Start(p, automaticRestart, true); }
+
+        private void Start(Profile p, bool automaticRestart, bool waitReady)
         {
             Action(automaticRestart ? "自动重启" : "启动", p.Section + " " + p.Port + " tcp " + p.TcpPort + " web " + (p.EnableWeb ? p.WebPort.ToString() : "off"));
             ProfileRunner r;
@@ -879,10 +883,10 @@ namespace SerialHubUi
                 wanted.Add(p.Section);
                 return;
             }
-            if (r != null) r.Stop();
+            if (r != null) r.Stop(waitReady);
             try
             {
-                runners[p.Section] = ProfileRunner.Start(p, Paths.WebRoot, Paths.LogDir);
+                runners[p.Section] = ProfileRunner.Start(p, Paths.WebRoot, Paths.LogDir, waitReady);
                 wanted.Add(p.Section);
                 if (!automaticRestart) restarts[p.Section] = 0;
                 nextTry.Remove(p.Section);
@@ -904,7 +908,9 @@ namespace SerialHubUi
             RefreshCurrent();
         }
 
-        private void Stop(Profile p)
+        private void Stop(Profile p) { Stop(p, true); }
+
+        private void Stop(Profile p, bool wait)
         {
             wanted.Remove(p.Section);
             restarts.Remove(p.Section);
@@ -914,19 +920,19 @@ namespace SerialHubUi
             ProfileRunner r;
             if (runners.TryGetValue(p.Section, out r))
             {
-                if (r != null) r.Stop();
+                if (r != null) r.Stop(wait);
                 runners.Remove(p.Section);
             }
             else
             {
                 // instance started outside the panel (script / scheduled task)
-                KillListeners(p.TcpPort);
-                if (p.EnableWeb) KillListeners(p.WebPort);
+                KillListeners(p.TcpPort, wait);
+                if (p.EnableWeb) KillListeners(p.WebPort, wait);
             }
             Action("停止", p.Section + " " + p.Port);
         }
 
-        internal static void KillListeners(int port)
+        internal static void KillListeners(int port, bool wait = true)
         {
             foreach (int pid in PortOwner.ListeningPids(port))
             {
@@ -937,7 +943,7 @@ namespace SerialHubUi
                     if (n == "hub4com" || n == "serialweb")
                     {
                         pr.Kill();
-                        pr.WaitForExit(1500);
+                        if (wait) pr.WaitForExit(1500);
                     }
                 }
                 catch { }
@@ -948,14 +954,14 @@ namespace SerialHubUi
         {
             Action("全部启动", profiles.Count + " 个端口（使用已保存的配置）");
             if (!SaveProfiles()) return;
-            foreach (var p in profiles) Start(p);
+            foreach (var p in profiles) Start(p, false, false);   // 不逐个等待 700ms
             RefreshCurrent();
         }
 
         private void StopAll()
         {
             Action("全部停止", profiles.Count + " 个端口");
-            foreach (var p in profiles) Stop(p);
+            foreach (var p in profiles) Stop(p, false);            // 不逐个 WaitForExit
             RefreshCurrent();
         }
 
@@ -1008,10 +1014,10 @@ namespace SerialHubUi
                 }
                 restarts[sec] = n + 1;
                 nextTry[sec] = DateTime.Now.AddSeconds(Math.Min(30, 2 << Math.Min(4, n)));
-                if (r != null) r.Stop();
+                if (r != null) r.Stop(false);          // 自动重启不阻塞 UI
                 runners.Remove(sec);
                 Event(sec, "restart", "attempt " + (n + 1));
-                Start(p, true);
+                Start(p, true, false);
                 wanted.Add(sec);
             }
         }
@@ -1678,9 +1684,10 @@ namespace SerialHubUi
                 lastTrafficPoll = DateTime.Now;
                 PollTraffic();
             }
+            var listening = HubFiles.ListeningPorts();
             for (int i = 0; i < profiles.Count && i < list.Items.Count; i++)
             {
-                string s = StatusOf(profiles[i]);
+                string s = StatusOf(profiles[i], listening);
                 if (list.Items[i].SubItems[5].Text != s) list.Items[i].SubItems[5].Text = s;
             }
             if (tabs.SelectedIndex == 1) TailLog();
