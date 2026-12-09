@@ -112,6 +112,43 @@ internal static class LocalScrollCheck
             }
             Console.WriteLine("PASS hex input parsing (0x/逗号/空格, 拒绝非法输入)");
 
+            // ANSI 颜色：缓冲区样式 + 实际绘制
+            var colorScreen = new TermScreen(40, 5);
+            colorScreen.Feed(Encoding.ASCII.GetBytes("\u001b[31mRED\u001b[0m \u001b[1;34mBLUE\u001b[0m"));
+            int redId = colorScreen.StyleId(0, 0);
+            var redStyle = colorScreen.StyleAt(redId);
+            int blueId = colorScreen.StyleId(0, 4);
+            var blueStyle = colorScreen.StyleAt(blueId);
+            if (redId == 0 || redStyle == null || !redStyle.Fg.HasValue || redStyle.Fg.Value.R < 150 ||
+                blueId == 0 || blueStyle == null || !blueStyle.Bold)
+            {
+                Console.Error.WriteLine("FAIL ansi styles: red={0} blue={1}", redId, blueId);
+                return 1;
+            }
+            view.Screen = colorScreen;
+            view.Filter = "";
+            view.Size = new Size(320, 100);
+            Application.DoEvents();
+            using (var c = new Bitmap(view.Width, view.Height))
+            {
+                view.DrawToBitmap(c, new Rectangle(0, 0, view.Width, view.Height));
+                int redPixels = 0;
+                for (int y = 0; y < c.Height; y++)
+                    for (int x = 0; x < c.Width; x++)
+                    {
+                        Color px = c.GetPixel(x, y);
+                        if (px.R > 120 && px.G < 90 && px.B < 90) redPixels++;
+                    }
+                if (redPixels < 20)
+                {
+                    Console.Error.WriteLine("FAIL ansi paint: red pixels={0}", redPixels);
+                    return 1;
+                }
+                Console.WriteLine("PASS ansi colors: red span + bold blue, {0} red pixels", redPixels);
+            }
+            view.Screen = screen;
+            view.Size = oldSize;
+
             view.Filter = "";
             view.Size = oldSize;
             return 0;
