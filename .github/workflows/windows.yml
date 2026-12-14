@@ -1,0 +1,50 @@
+name: windows
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: powershell
+        run: ./build.ps1
+
+      - name: Python syntax
+        shell: powershell
+        run: python -m py_compile tools/serialctl.py tools/serialhub_mcp.py tests/mcp_smoke.py tests/fakeboard.py
+
+      - name: ANSI vectors
+        shell: powershell
+        run: |
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:exe "/out:$env:TEMP\ansi_check.exe" tests\ansi_check.cs ui\TermScreen.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$env:TEMP\ansi_check.exe" tests\ansi-vectors.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: SGR vectors (panel)
+        shell: powershell
+        run: |
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:exe "/out:$env:TEMP\sgr_check.exe" tests\sgr_check.cs ui\TermScreen.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$env:TEMP\sgr_check.exe" tests\sgr-vectors.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Profile recovery + config
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:TEMP 'serialhub-prec'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:exe "/out:$dir\profile_recover.exe" tests\profile_recover.cs ui\Profiles.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$dir\profile_recover.exe"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
