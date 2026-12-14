@@ -20,6 +20,9 @@ namespace SerialHubUi
         private readonly Dictionary<string, DateTime> nextTry = new Dictionary<string, DateTime>();
         private readonly Dictionary<string, string> lastError = new Dictionary<string, string>();
         private readonly Dictionary<string, string> traffic = new Dictionary<string, string>();
+        private readonly object idleGate = new object();
+        private readonly Dictionary<string, int> idleSecs = new Dictionary<string, int>();
+        private readonly HashSet<string> silentWarned = new HashSet<string>();
         private volatile bool trafficBusy;
         private NotifyIcon tray;
         private bool exitRequested;
@@ -473,6 +476,9 @@ namespace SerialHubUi
             if (!r.IsRunning) return "已停止";
             string s = "运行中 · PID " + r.Hub.Id;
             if (r.Web != null && !r.Web.HasExited) s += " · web " + p.WebPort;
+            int idle;
+            lock (idleGate) idleSecs.TryGetValue(p.Section, out idle);
+            if (idle >= 10) s += " · 静默 " + idle + "s";
             return s;
         }
 
@@ -1036,6 +1042,34 @@ namespace SerialHubUi
             }
         }
 
+        /// <summary>Warn once when a running port stops delivering data for a while.</summary>
+        private void CheckSilent()
+        {
+            foreach (var p in profiles)
+            {
+                ProfileRunner r;
+                bool running = runners.TryGetValue(p.Section, out r) && r != null && r.IsRunning;
+                int idle;
+                bool warned;
+                lock (idleGate)
+                {
+                    idleSecs.TryGetValue(p.Section, out idle);
+                    warned = silentWarned.Contains(p.Section);
+                }
+                if (running && idle >= 30 && !warned)
+                {
+                    lock (idleGate) silentWarned.Add(p.Section);
+                    Action("串口静默", p.Section + " " + p.Port + " 已 " + idle + " 秒无数据");
+                    Event(p.Section, "silent", idle + "s without data");
+                }
+                else if (idle < 5 && warned)
+                {
+                    lock (idleGate) silentWarned.Remove(p.Section);
+                    Event(p.Section, "silent_clear", "data resumed");
+                }
+            }
+        }
+
         private void Action(string kind, string detail)
         {
             string line = DateTime.Now.ToString("HH:mm:ss.fff") + "  " + kind.PadRight(12) + " " + detail;
@@ -1566,7 +1600,7 @@ namespace SerialHubUi
                 if (chkEcho != null && chkEcho.Checked) AppendData(data);
                 try
                 {
-                    File.AppendAllText(Paths.LogDir + @"\panel-send.log",
+                    LogRotator.Append(Paths.LogDir + @"\panel-send.log",
                         DateTime.Now.ToString("HH:mm:ss.fff") + "  " + p.Section + "  " +
                         BitConverter.ToString(data).Replace("-", " ") + "\r\n");
                 }
@@ -1661,7 +1695,12 @@ namespace SerialHubUi
                 {
                     foreach (var p in snapshot)
                     {
-                        if (!p.EnableWeb || !IsListening(p.WebPort)) { traffic[p.Section] = ""; continue; }
+                        if (!p.EnableWeb || !IsListening(p.WebPort))
+                        {
+                            traffic[p.Section] = "";
+                            lock (idleGate) { idleSecs.Remove(p.Section); silentWarned.Remove(p.Section); }
+                            continue;
+                        }
                         try
                         {
                             var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + p.WebPort + "/api/status");
@@ -1673,6 +1712,8 @@ namespace SerialHubUi
                                 json = sr.ReadToEnd();
                             long rx = MatchLong(json, "rx"), tx = MatchLong(json, "tx"), cli = MatchLong(json, "viewers");
                             traffic[p.Section] = "  ↓" + Human(rx) + " ↑" + Human(tx) + " · " + cli + "cli";
+                            long idle = MatchLong(json, "idle");
+                            lock (idleGate) { idleSecs[p.Section] = (int)idle; }
                         }
                         catch { traffic[p.Section] = ""; }
                     }
@@ -1693,6 +1734,7 @@ namespace SerialHubUi
         private void OnTick()
         {
             HealthCheck();
+            CheckSilent();
             if ((DateTime.Now - lastTrafficPoll).TotalSeconds >= 2)
             {
                 lastTrafficPoll = DateTime.Now;

@@ -357,6 +357,29 @@ try {
     if ([int]$cleared -ne 0) { throw 'clearing the filter left highlights behind' }
     Write-Host '  [PASS] clearing the filter removes highlights'
 
+    $only = Invoke-Cdp @"
+(function(){
+  var f=document.getElementById('filter');
+  f.value='scrollback line 0400';
+  f.dispatchEvent(new Event('input',{bubbles:true}));
+  var m=document.getElementById('matchOnly');
+  m.checked=true; m.onchange();
+  var lines=document.getElementById('termPre').textContent.split('\n');
+  var bad=0, nonEmpty=0;
+  for (var i=0;i<lines.length;i++){
+    if (!lines[i]) continue;
+    nonEmpty++;
+    if (lines[i].indexOf('scrollback line 0400') < 0) bad++;
+  }
+  f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  return JSON.stringify({bad:bad,nonEmpty:nonEmpty,marks:document.querySelectorAll('#termPre mark.hl').length});
+})()
+"@
+    $o = $only | ConvertFrom-Json
+    if ($o.bad -ne 0 -or $o.nonEmpty -lt 1 -or $o.marks -lt 1) { throw "match-only filter failed: $only" }
+    Write-Host "  [PASS] match-only filter shows $($o.nonEmpty) matching line(s), Enter jumps to a mark"
+    $null = Invoke-Cdp "(function(){var f=document.getElementById('filter');var m=document.getElementById('matchOnly');m.checked=false;m.onchange();f.value='';f.dispatchEvent(new Event('input',{bubbles:true}));return true;})()"
+
     $pe = Invoke-Cdp "(function(){var f=document.getElementById('filter');var s=getComputedStyle(f);f.focus();return JSON.stringify({pe:s.pointerEvents,op:s.opacity,focus:document.activeElement===f});})()"
     $p = $pe | ConvertFrom-Json
     if ($p.pe -eq 'none' -or -not $p.focus) { throw "filter is not usable in terminal view: $pe" }
@@ -424,6 +447,48 @@ try {
     if (-not $c.text -or $c.spans -lt 1 -or -not $c.red -or $c.red -notmatch 'color') { throw "ANSI color not rendered: $color" }
     if ($c.blue -notmatch 'font-weight') { throw "ANSI bold not rendered: $color" }
     Write-Host "  [PASS] ANSI colors render in terminal view ($($c.spans) styled span(s))"
+
+    # 共享 SGR 向量：同一份 tests\sgr-vectors.txt 也由 C# 侧 tests\sgr_check.cs 校验
+    $vecs = @()
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Root 'tests\sgr-vectors.txt'))) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith('#')) { continue }
+        $p = $t.Split('|')
+        $vecs += @{ code = $p[0].Trim(); rgb = $p[1].Trim(); bold = ($p[2].Trim() -eq '1'); ul = ($p[3].Trim() -eq '1') }
+    }
+    $null = Invoke-Cdp "(function(){var p=['#000000','#cd0000','#00cd00','#cdcd00','#0000ee','#cd00cd','#00cdcd','#e5e5e5','#7f7f7f','#ff0000','#00ff00','#ffff00','#5c5cff','#ff00ff','#00ffff','#ffffff'];for(var i=0;i<16;i++)document.documentElement.style.setProperty('--a'+i,p[i]);return true;})()"
+    $esc2 = [char]27
+    $sbv = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt $vecs.Count; $i++) {
+        [void]$sbv.Append("$esc2[$($vecs[$i].code)m#$i#$esc2[0m`r`n")
+    }
+    $vb = [Text.Encoding]::ASCII.GetBytes($sbv.ToString())
+    $vs = $writer.GetStream(); $vs.Write($vb, 0, $vb.Length); $vs.Flush()
+    Start-Sleep -Milliseconds 900
+    $styled = Invoke-Cdp @"
+(function(){
+  var out=[], spans=document.querySelectorAll('#termPre span[style]');
+  for (var i=0;i<spans.length;i++){
+    var m=/^#(\d+)#$/.exec(spans[i].textContent);
+    if(!m) continue;
+    var cs=getComputedStyle(spans[i]);
+    out.push({i:+m[1],color:cs.color,weight:cs.fontWeight,deco:cs.textDecorationLine});
+  }
+  return JSON.stringify(out);
+})()
+"@
+    $got = $styled | ConvertFrom-Json
+    $sgrFail = @()
+    for ($i = 0; $i -lt $vecs.Count; $i++) {
+        $g = $got | Where-Object { $_.i -eq $i } | Select-Object -First 1
+        if (-not $g) { $sgrFail += "missing #$i#"; continue }
+        $want = 'rgb(' + ($vecs[$i].rgb -replace ',', ', ') + ')'
+        if ($g.color -ne $want) { $sgrFail += "code $($vecs[$i].code): color $($g.color) != $want" }
+        if ($vecs[$i].bold -and ($g.weight -notin @('bold','600','700','800','900'))) { $sgrFail += "code $($vecs[$i].code): not bold" }
+        if ($vecs[$i].ul -and $g.deco -notmatch 'underline') { $sgrFail += "code $($vecs[$i].code): not underline" }
+    }
+    if ($sgrFail.Count) { throw ("shared SGR vectors failed: " + ($sgrFail -join '; ')) }
+    Write-Host "  [PASS] shared SGR vectors in web terminal ($($vecs.Count) cases)"
 
     $theme = Invoke-Cdp @"
 (function(){

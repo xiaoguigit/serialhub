@@ -65,9 +65,49 @@ namespace SerialWeb
                               "\",\"app\":\"serialweb\",\"ver\":\"" + Version +
                               "\",\"event\":\"" + kind + "\",\"detail\":\"" +
                               (detail ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
-                File.AppendAllText(eventsPath, line + Environment.NewLine);
+                AppendRotated(eventsPath, line + Environment.NewLine);
             }
             catch { }
+        }
+
+        private const long LogLimit = 10L * 1024 * 1024;
+
+        /// <summary>Append with 10 MB x 3 rotation so long-running gateways cannot fill the disk.</summary>
+        private static void AppendRotated(string path, string text)
+        {
+            try
+            {
+                var fi = new FileInfo(path);
+                if (fi.Exists && fi.Length > LogLimit)
+                {
+                    string b1 = path + ".1", b2 = path + ".2", b3 = path + ".3";
+                    try
+                    {
+                        if (File.Exists(b3)) File.Delete(b3);
+                        if (File.Exists(b2)) File.Move(b2, b3);
+                        if (File.Exists(b1)) File.Move(b1, b2);
+                        File.Move(path, b1);
+                    }
+                    catch { }
+                }
+                File.AppendAllText(path, text);
+            }
+            catch { }
+        }
+
+        /// <summary>Resolve a URL path under webRoot, rejecting anything that escapes it.</summary>
+        private static string SafeWebPath(string root, string urlPath)
+        {
+            try
+            {
+                string rel = urlPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                string rootFull = Path.GetFullPath(root);
+                if (!rootFull.EndsWith(Path.DirectorySeparatorChar.ToString()))
+                    rootFull += Path.DirectorySeparatorChar;
+                string full = Path.GetFullPath(Path.Combine(rootFull, rel));
+                return full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase) ? full : null;
+            }
+            catch { return null; }
         }
 
         private static void Log(string msg)
@@ -76,7 +116,7 @@ namespace SerialWeb
             {
                 try
                 {
-                    File.AppendAllText(logPath,
+                    AppendRotated(logPath,
                         "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + msg + "\r\n");
                 }
                 catch { }
@@ -414,7 +454,9 @@ namespace SerialWeb
 
                 if (method == "GET" && (path == "/" || path == "/index.html"))
                 {
-                    byte[] body = File.ReadAllBytes(Path.Combine(webRoot, "index.html"));
+                    string page = SafeWebPath(webRoot, "index.html");
+                    if (page == null) { Respond(stream, 404, "Not Found", "text/plain", Encoding.UTF8.GetBytes("not found")); return; }
+                    byte[] body = File.ReadAllBytes(page);
                     Respond(stream, 200, "OK", "text/html; charset=utf-8", body, setCookie);
                     return;
                 }
@@ -422,8 +464,8 @@ namespace SerialWeb
                 if (method == "GET" && (path == "/hub.html" || path == "/ports.json"))
                 {
                     string file = path == "/ports.json" && !string.IsNullOrEmpty(portsPath)
-                        ? portsPath : Path.Combine(webRoot, path.TrimStart('/'));
-                    if (File.Exists(file))
+                        ? portsPath : SafeWebPath(webRoot, path);
+                    if (file != null && File.Exists(file))
                     {
                         string ct = path.EndsWith(".json") ? "application/json; charset=utf-8" : "text/html; charset=utf-8";
                         Respond(stream, 200, "OK", ct, File.ReadAllBytes(file), setCookie);
@@ -433,8 +475,8 @@ namespace SerialWeb
                 }
                 if (method == "GET" && path == "/favicon.ico")
                 {
-                    string fav = Path.Combine(webRoot, "favicon.ico");
-                    if (File.Exists(fav))
+                    string fav = SafeWebPath(webRoot, "favicon.ico");
+                    if (fav != null && File.Exists(fav))
                         Respond(stream, 200, "OK", "image/x-icon", File.ReadAllBytes(fav));
                     else
                         Respond(stream, 204, "No Content", "text/plain", new byte[0]);

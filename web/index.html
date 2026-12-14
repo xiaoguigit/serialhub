@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -102,6 +102,8 @@
   body.view-term #mode{opacity:.35;pointer-events:none}
   .term-tools{display:none;gap:5px}
   body.view-term .term-tools{display:flex}
+  #matchOnlyWrap{display:none}
+  body.view-term #matchOnlyWrap{display:flex}
   pre.term:focus{outline:none}
   pre.term{caret-color:transparent}
   mark.hl{background:#ffd33d;color:#101418;border-radius:2px}
@@ -186,6 +188,7 @@ body.embed body, body.embed { background: #0d1117; }
       <label class="chk"><input type="checkbox" id="auto" checked> 自动滚动</label>
       <label class="chk" title="设备不回显时勾选，键盘输入会直接显示在终端里"><input type="checkbox" id="echo"> 本地回显</label>
       <input type="text" id="filter" placeholder="过滤（ASCII/HEX 包含）" style="width:170px">
+      <label class="chk" id="matchOnlyWrap" title="只显示包含关键词的终端行（回车跳到下一处）"><input type="checkbox" id="matchOnly"> 仅匹配</label>
     </div>
 
     <main class="log" id="log"><div class="empty" id="empty">等待串口数据 …</div></main>
@@ -885,22 +888,44 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     return m ? m.length : 0;
   }
 
+  var markIdx = -1;
+
+  function jumpMatch(dir){
+    var marks = logEl.querySelectorAll('mark.hl');
+    if (!marks.length) return;
+    markIdx = (markIdx + (dir > 0 ? 1 : -1) + marks.length) % marks.length;
+    marks[markIdx].scrollIntoView({ block: 'center' });
+  }
+
   function renderTerm(){
     if (!term) return;
     var pre = document.getElementById('termPre');
     if (!pre) return;
     var follow = autoScroll && (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 80;
     var text = term.text(), f = filterText();
-    if (f) pre.innerHTML = hlHtml(text, f);
-    else if (term.hasColor() && text.length < 250000) pre.innerHTML = term.html();
-    else pre.textContent = text;
+    var mo = document.getElementById('matchOnly');
+    var only = f && mo && mo.checked;
     var cur = document.getElementById('termCursor');
-    if (cur){
-      var m = measureTerm();
-      cur.style.left = (8 + term.x * m.cw) + 'px';
-      cur.style.top = (6 + (term.scrollback.length + term.y) * m.lh) + 'px';
-      cur.style.width = m.cw + 'px';
-      cur.style.height = m.lh + 'px';
+    if (only){
+      var low = f.toLowerCase(), kept = [];
+      var lines = text.split('\n');
+      for (var i = 0; i < lines.length; i++)
+        if (lines[i].toLowerCase().indexOf(low) >= 0) kept.push(lines[i]);
+      pre.innerHTML = kept.length ? hlHtml(kept.join('\n'), f) : escHtml('(无匹配)');
+      if (cur) cur.style.display = 'none';
+    }
+    else {
+      if (f) pre.innerHTML = hlHtml(text, f);
+      else if (term.hasColor() && text.length < 250000) pre.innerHTML = term.html();
+      else pre.textContent = text;
+      if (cur){
+        cur.style.display = '';
+        var m = measureTerm();
+        cur.style.left = (8 + term.x * m.cw) + 'px';
+        cur.style.top = (6 + (term.scrollback.length + term.y) * m.lh) + 'px';
+        cur.style.width = m.cw + 'px';
+        cur.style.height = m.lh + 'px';
+      }
     }
     if (follow) logEl.scrollTop = logEl.scrollHeight;
   }
@@ -1087,13 +1112,16 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
     if (localEcho) toast('本地回显已开：设备本身也回显时会出现重复字符');
   };
   document.getElementById('filter').oninput = function(){
+    markIdx = -1;
     var f = filterText();
     if (viewMode === 'term'){
       renderTerm();
-      var mark = logEl.querySelector('mark.hl');
-      if (mark && mark.scrollIntoView) mark.scrollIntoView({ block:'center' });
+      if (!(document.getElementById('matchOnly') && document.getElementById('matchOnly').checked)){
+        var mark = logEl.querySelector('mark.hl');
+        if (mark && mark.scrollIntoView) mark.scrollIntoView({ block:'center' });
+      }
       var hits = term ? countHits(term.text(), f) : 0;
-      toast(f ? ('匹配 ' + hits + ' 处') : '已清除过滤');
+      toast(f ? ('匹配 ' + hits + ' 处（回车跳下一个）') : '已清除过滤');
       return;
     }
     rebuild();
@@ -1103,6 +1131,17 @@ try { if (new URLSearchParams(location.search).get('embed')) document.body.class
           toHex(chunks[i].bytes).toLowerCase().indexOf(q)>=0) total++;
     }
     toast(f ? ('匹配 ' + total + ' 个数据块') : '已清除过滤');
+  };
+  document.getElementById('filter').addEventListener('keydown', function(e){
+    if (e.key !== 'Enter') return;
+    if (viewMode !== 'term') return;
+    e.preventDefault();
+    jumpMatch(e.shiftKey ? -1 : 1);
+  });
+  var matchOnlyEl = document.getElementById('matchOnly');
+  if (matchOnlyEl) matchOnlyEl.onchange = function(){
+    markIdx = -1;
+    if (viewMode === 'term') renderTerm();
   };
   var modeBtns = document.querySelectorAll('#mode button');
   for (var i=0;i<modeBtns.length;i++){

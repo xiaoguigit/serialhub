@@ -38,6 +38,13 @@ Step 'ansi vectors' {
     if ($LASTEXITCODE -ne 0) { throw 'ansi vectors failed' }
 }
 
+Step 'sgr vectors' {
+    $out = Join-Path $env:TEMP 'sgr_check.exe'
+    & $csc /nologo /target:exe "/out:$out" (Join-Path $Root 'tests\sgr_check.cs') (Join-Path $Root 'ui\TermScreen.cs') | Out-Null
+    & $out (Join-Path $Root 'tests\sgr-vectors.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'sgr vectors failed' }
+}
+
 # make sure the proxy is up (start it if nobody is listening)
 $started = $false
 if (-not (Get-NetTCPConnection -LocalPort 2101 -State Listen -ErrorAction SilentlyContinue)) {
@@ -98,6 +105,11 @@ Step 'profile recovery' {
     $code = $LASTEXITCODE
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     if ($code -ne 0) { throw 'profile recovery test failed' }
+}
+
+Step 'web security' {
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tests\web-security.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'web security test failed' }
 }
 
 Step 'web terminal scrollback + clipboard' {

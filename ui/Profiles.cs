@@ -325,7 +325,10 @@ namespace SerialHubUi
                 sb.AppendLine();
             }
             Directory.CreateDirectory(Path.GetDirectoryName(Paths.Ini));
-            File.WriteAllText(Paths.Ini, sb.ToString());
+            string temp = Paths.Ini + ".tmp";
+            File.WriteAllText(temp, sb.ToString(), new UTF8Encoding(true));
+            if (File.Exists(Paths.Ini)) File.Replace(temp, Paths.Ini, null);
+            else File.Move(temp, Paths.Ini);
         }
     }
 

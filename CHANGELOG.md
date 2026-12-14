@@ -3,6 +3,24 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`。
 发布时由 `release.ps1` 自动读取 `VERSION` 并写入程序集、安装包与文件名。
 
+## 1.2.0 — 2026-12-14
+
+### 安全
+
+- 修复 Web 静态文件路径穿越：`GET /../...` 及编码变体现在返回 404，不再能读到 `web\` 之外的文件
+
+### 新增
+
+- Web 终端过滤增强：「仅匹配」只显示包含关键词的行；过滤框内 `Enter` / `Shift+Enter` 跳转上/下一处
+- 面板串口静默告警：运行中连续 30 秒无数据会写操作日志/事件，数据恢复后自动清除
+- GitHub Actions Windows CI：构建、ANSI/SGR 向量、配置恢复测试
+- 共享 SGR 测试向量 `tests\sgr-vectors.txt`，面板（C#）与 Web（JS）用同一份用例
+
+### 改进
+
+- `serialweb.log`、`serialweb-events.jsonl`、`panel-send.log` 统一 10 MB × 3 轮转
+- `etc\serialhub.ini` 改为临时文件 + `File.Replace` 原子写入，避免写入中断损坏配置
+
 ## 1.1.24 — 2026-12-09
 
 ### 修复
