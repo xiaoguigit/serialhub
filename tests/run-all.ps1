@@ -107,6 +107,20 @@ Step 'profile recovery' {
     if ($code -ne 0) { throw 'profile recovery test failed' }
 }
 
+Step 'port conflict + COM presence' {
+    $dir = Join-Path $env:TEMP ('pcc-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $out = Join-Path $dir 'pcc.exe'
+    & $csc /nologo /target:exe /main:PortConflictCheck /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$out" `
+        (Join-Path $Root 'tests\port_conflict_check.cs') (Join-Path $Root 'ui\SerialHubUi.cs') `
+        (Join-Path $Root 'ui\Profiles.cs') (Join-Path $Root 'ui\TermScreen.cs') (Join-Path $Root 'ui\PortEditor.cs') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'port conflict test compile failed' }
+    & $out
+    $code = $LASTEXITCODE
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0) { throw 'port conflict test failed' }
+}
+
 Step 'web security' {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'tests\web-security.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'web security test failed' }

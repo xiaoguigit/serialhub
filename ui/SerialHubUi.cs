@@ -23,6 +23,8 @@ namespace SerialHubUi
         private readonly object idleGate = new object();
         private readonly Dictionary<string, int> idleSecs = new Dictionary<string, int>();
         private readonly HashSet<string> silentWarned = new HashSet<string>();
+        private readonly Dictionary<string, DateTime> healthySince = new Dictionary<string, DateTime>();
+        private readonly HashSet<string> missingWarned = new HashSet<string>();
         private volatile bool trafficBusy;
         private NotifyIcon tray;
         private bool exitRequested;
@@ -451,12 +453,12 @@ namespace SerialHubUi
             foreach (var p in profiles)
             {
                 var it = new ListViewItem(p.Name);
-                bool present = p.Port.Length > 0 && Array.IndexOf(presentPorts, p.Port) >= 0;
+                bool present = PortPresent(presentPorts, p.Port);
                 it.SubItems.Add(p.Port.Length == 0 ? "(未选择)" : (present ? p.Port : p.Port + "  ⚠"));
                 it.SubItems.Add(p.Baud.ToString());
                 it.SubItems.Add(p.TcpPort.ToString());
                 it.SubItems.Add(p.EnableWeb ? p.WebPort.ToString() : "-");
-                it.SubItems.Add(StatusOf(p, listening));
+                it.SubItems.Add(StatusOf(p, listening, presentPorts));
                 list.Items.Add(it);
             }
             list.EndUpdate();
@@ -468,18 +470,95 @@ namespace SerialHubUi
             }
         }
 
-        private string StatusOf(Profile p, HashSet<int> listening)
+        private string StatusOf(Profile p, HashSet<int> listening, string[] presentPorts)
         {
+            bool missing = p.Port.Length > 0 && !PortPresent(presentPorts, p.Port);
             ProfileRunner r;
             if (!runners.TryGetValue(p.Section, out r) || r == null)
-                return (listening != null && listening.Contains(p.TcpPort)) ? "运行中（外部启动）" : "未运行";
-            if (!r.IsRunning) return "已停止";
+            {
+                string s0 = (listening != null && listening.Contains(p.TcpPort)) ? "运行中（外部启动）" : "未运行";
+                if (missing) s0 = (s0 == "未运行" ? "未运行" : s0) + " · 串口 " + p.Port + " 不存在（已拔掉/未连接）";
+                string err0;
+                if (lastError.TryGetValue(p.Section, out err0) && !string.IsNullOrEmpty(err0)) s0 += " · " + err0;
+                return s0;
+            }
+            if (!r.IsRunning)
+            {
+                string s1 = "已停止";
+                if (missing) s1 += " · 串口 " + p.Port + " 不存在（已拔掉/未连接）";
+                string err1;
+                if (lastError.TryGetValue(p.Section, out err1) && !string.IsNullOrEmpty(err1)) s1 += " · " + err1;
+                return s1;
+            }
             string s = "运行中 · PID " + r.Hub.Id;
             if (r.Web != null && !r.Web.HasExited) s += " · web " + p.WebPort;
+            if (missing) s += " · 串口 " + p.Port + " 已消失";
             int idle;
             lock (idleGate) idleSecs.TryGetValue(p.Section, out idle);
             if (idle >= 10) s += " · 静默 " + idle + "s";
+            string err;
+            if (lastError.TryGetValue(p.Section, out err) && !string.IsNullOrEmpty(err)) s += " · " + err;
             return s;
+        }
+
+        private static bool PortPresent(string[] presentPorts, string port)
+        {
+            return !string.IsNullOrEmpty(port) && presentPorts != null &&
+                   Array.IndexOf(presentPorts, port) >= 0;
+        }
+
+        private bool IsOwnPid(int pid)
+        {
+            foreach (var r in runners.Values)
+            {
+                if (r == null) continue;
+                try { if (r.Hub != null && r.Hub.Id == pid) return true; } catch { }
+                try { if (r.Web != null && r.Web.Id == pid) return true; } catch { }
+            }
+            return false;
+        }
+
+        /// <summary>Returns a message when a TCP/Web port is already held by something other than this panel.</summary>
+        private string PortConflict(Profile p)
+        {
+            var ports = new List<int> { p.TcpPort };
+            if (p.EnableWeb && p.WebPort > 0 && p.WebPort != p.TcpPort) ports.Add(p.WebPort);
+            foreach (int port in ports)
+            {
+                if (!IsListening(port)) continue;
+                int pid = 0;
+                foreach (int x in PortOwner.ListeningPids(port)) { pid = x; if (!IsOwnPid(x)) break; }
+                if (pid != 0 && IsOwnPid(pid)) continue;
+                string name = "其他程序";
+                if (pid > 0)
+                {
+                    try { name = Process.GetProcessById(pid).ProcessName; } catch { }
+                }
+                return "端口 " + port + " 已被 " + name + (pid > 0 ? " (PID " + pid + ")" : "") + " 占用";
+            }
+            return null;
+        }
+
+        private static void WaitPortFree(Profile p, int timeoutMs)
+        {
+            var end = DateTime.Now.AddMilliseconds(timeoutMs);
+            while (DateTime.Now < end)
+            {
+                if (!IsListening(p.TcpPort) && (!p.EnableWeb || !IsListening(p.WebPort))) return;
+                System.Threading.Thread.Sleep(25);
+            }
+        }
+
+        private void FailStart(Profile p, string message, bool automaticRestart)
+        {
+            lastError[p.Section] = message;
+            healthySince.Remove(p.Section);
+            Event(p.Section, "start_failed", message);
+            if (automaticRestart)
+            {
+                wanted.Remove(p.Section);              // 明确原因后停止自动重试，避免日志风暴
+                nextTry.Remove(p.Section);
+            }
         }
 
         private static bool IsListening(int port)
@@ -847,8 +926,9 @@ namespace SerialHubUi
 
         private int NextFree(int start, Func<Profile, int> get)
         {
+            var busy = HubFiles.ListeningPorts();
             int port = start;
-            while (profiles.Exists(x => get(x) == port)) port++;
+            while (profiles.Exists(x => get(x) == port) || busy.Contains(port)) port++;
             return port;
         }
 
@@ -903,6 +983,17 @@ namespace SerialHubUi
                 wanted.Add(p.Section);
                 return;
             }
+            if (!PortPresent(DetectedPorts(), p.Port))
+            {
+                FailStart(p, "串口 " + (string.IsNullOrEmpty(p.Port) ? "(未选择)" : p.Port) + " 不存在（已拔掉或未连接）", automaticRestart);
+                return;
+            }
+            string conflict = PortConflict(p);
+            if (conflict != null)
+            {
+                FailStart(p, conflict, automaticRestart);
+                return;
+            }
             if (r != null) r.Stop(waitReady);
             try
             {
@@ -911,6 +1002,7 @@ namespace SerialHubUi
                 if (!automaticRestart) restarts[p.Section] = 0;
                 nextTry.Remove(p.Section);
                 lastError.Remove(p.Section);
+                healthySince.Remove(p.Section);
                 Event(p.Section, "start", "ok");
             }
             catch (Exception ex)
@@ -1013,10 +1105,19 @@ namespace SerialHubUi
                 bool alive = runners.TryGetValue(sec, out r) && r != null && r.IsHealthy;
                 if (alive)
                 {
-                    restarts[sec] = 0;
-                    nextTry.Remove(sec);
+                    DateTime since;
+                    if (!healthySince.TryGetValue(sec, out since))
+                    {
+                        healthySince[sec] = DateTime.Now;
+                    }
+                    else if ((DateTime.Now - since).TotalSeconds >= 10)
+                    {
+                        restarts[sec] = 0;                 // 连续健康 10 秒才清零重试次数
+                        nextTry.Remove(sec);
+                    }
                     continue;
                 }
+                healthySince.Remove(sec);
 
                 DateTime due;
                 if (nextTry.TryGetValue(sec, out due) && DateTime.Now < due) continue;
@@ -1036,6 +1137,7 @@ namespace SerialHubUi
                 nextTry[sec] = DateTime.Now.AddSeconds(Math.Min(30, 2 << Math.Min(4, n)));
                 if (r != null) r.Stop(false);          // 自动重启不阻塞 UI
                 runners.Remove(sec);
+                WaitPortFree(p, 400);                   // 等旧进程释放端口，避免误判占用
                 Event(sec, "restart", "attempt " + (n + 1));
                 Start(p, true, false);
                 wanted.Add(sec);
@@ -1741,9 +1843,29 @@ namespace SerialHubUi
                 PollTraffic();
             }
             var listening = HubFiles.ListeningPorts();
+            var present = DetectedPorts();
             for (int i = 0; i < profiles.Count && i < list.Items.Count; i++)
             {
-                string s = StatusOf(profiles[i], listening);
+                var p = profiles[i];
+                bool ok = PortPresent(present, p.Port);
+                string portText = p.Port.Length == 0 ? "(未选择)" : (ok ? p.Port : p.Port + "  ⚠");
+                if (list.Items[i].SubItems[1].Text != portText) list.Items[i].SubItems[1].Text = portText;
+                bool warned = missingWarned.Contains(p.Section);
+                if (!ok && !warned)
+                {
+                    missingWarned.Add(p.Section);
+                    if (!string.IsNullOrEmpty(p.Port))
+                    {
+                        Action("串口不存在", p.Section + " " + p.Port + "（已拔掉或未连接）");
+                        Event(p.Section, "serial_missing", p.Port + " not present");
+                    }
+                }
+                else if (ok && warned)
+                {
+                    missingWarned.Remove(p.Section);
+                    Event(p.Section, "serial_present", p.Port + " back");
+                }
+                string s = StatusOf(p, listening, present);
                 if (list.Items[i].SubItems[5].Text != s) list.Items[i].SubItems[5].Text = s;
             }
             if (tabs.SelectedIndex == 1) TailLog();
